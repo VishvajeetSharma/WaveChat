@@ -175,3 +175,37 @@ script in `index.html` applies it before first paint to avoid a flash.
 - The schema only supports 1-on-1 messaging; group chat would need a
   `conversations` / `conversation_members` layer instead of `sender_id` /
   `receiver_id` on `messages`.
+
+## Web Push notifications
+
+WaveChat uses native Web Push with VAPID keys and a PostgreSQL notification
+outbox. Notifications never change message persistence or Socket.IO delivery.
+
+Generate VAPID keys with:
+
+```bash
+npx web-push generate-vapid-keys
+```
+
+Set these server environment variables:
+
+```text
+VAPID_PUBLIC_KEY=<public key>
+VAPID_PRIVATE_KEY=<private key>
+VAPID_SUBJECT=mailto:admin@example.com
+```
+
+Apply migrations and start the normal server process:
+
+```bash
+npm run migrate
+npm run dev
+```
+
+Production requirements:
+
+- Serve both the client and API through HTTPS on the same deployed origin or
+  configure the existing `CLIENT_ORIGIN` and `VITE_API_URL` values correctly.
+- Keep `VAPID_PRIVATE_KEY` server-only.
+- Run the server with the included notification outbox worker. Pending jobs
+  recover automatically after restarts.

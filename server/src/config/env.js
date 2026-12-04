@@ -37,6 +37,12 @@ export const config = {
     authWindowMs: Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
     authMax: Number(process.env.AUTH_RATE_LIMIT_MAX) || 20,
   },
+
+  vapid: {
+    publicKey: process.env.VAPID_PUBLIC_KEY || "",
+    privateKey: process.env.VAPID_PRIVATE_KEY || "",
+    subject: process.env.VAPID_SUBJECT || "",
+  },
 };
 
 export default config;

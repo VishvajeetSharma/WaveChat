@@ -19,7 +19,7 @@ export const messagesService = {
     return messages;
   },
 
-  async sendMessage({ senderId, receiverId, body }) {
+  async sendMessage({ senderId, senderUsername, receiverId, body }) {
     const trimmed = (body || "").trim();
 
     if (!trimmed) {
@@ -35,7 +35,18 @@ export const messagesService = {
       throw AppError.badRequest("Cannot message yourself");
     }
 
-    return messagesRepository.create({ senderId, receiverId, body: trimmed });
+    try {
+      return await messagesRepository.createWithNotification({
+        senderId,
+        senderUsername,
+        receiverId,
+        body: trimmed,
+      });
+    } catch (error) {
+      // Keep notification persistence coupled to the message transaction.
+      // No notification failures occur outside the database transaction here.
+      throw error;
+    }
   },
 
   /** @returns {Promise<{id:number, read_at:string}[]>} messages that just turned "seen" */

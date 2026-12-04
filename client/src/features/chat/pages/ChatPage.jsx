@@ -1,4 +1,6 @@
 import { useAuth } from "../../auth/context/AuthContext.jsx";
+import { useEffect } from "react";
+import { useParams } from "react-router-dom";
 import useChatSocket from "../hooks/useChatSocket.js";
 import ContactList from "../components/ContactList.jsx";
 import Conversation from "../components/Conversation.jsx";
@@ -6,9 +8,11 @@ import Avatar from "../../../shared/components/Avatar.jsx";
 import WaveMark from "../../../shared/components/WaveMark.jsx";
 import ThemeToggle from "../../../shared/components/ThemeToggle.jsx";
 import Footer from "../../../shared/components/Footer.jsx";
+import NotificationSettings from "../../notifications/components/NotificationSettings.jsx";
 
 export default function ChatPage() {
   const { user, logout } = useAuth();
+  const { conversationId } = useParams();
   const {
     contacts,
     loadingContacts,
@@ -24,6 +28,12 @@ export default function ChatPage() {
 
   const activeContact = contacts.find((c) => c.id === activeId) || null;
 
+  useEffect(() => {
+    if (!conversationId) return;
+    const parsed = Number(conversationId);
+    if (Number.isInteger(parsed) && parsed > 0) setActiveId(parsed);
+  }, [conversationId, setActiveId]);
+
   return (
     // On narrow screens only one pane shows at a time: `in-chat` swaps the list for the chat.
     <div className={`app-shell${activeContact ? " in-chat" : ""}`}>
@@ -32,7 +42,10 @@ export default function ChatPage() {
           <div className="brand">
             <WaveMark full size={170} />
           </div>
-          <ThemeToggle />
+          <div className="sidebar-actions">
+            <NotificationSettings />
+            <ThemeToggle />
+          </div>
         </div>
 
         {!loadingContacts && (

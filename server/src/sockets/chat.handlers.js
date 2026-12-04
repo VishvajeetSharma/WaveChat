@@ -52,6 +52,7 @@ export function registerChatHandlers(io, socket) {
     try {
       let message = await messagesService.sendMessage({
         senderId: userId,
+        senderUsername: username,
         receiverId,
         body,
       });

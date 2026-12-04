@@ -6,6 +6,7 @@ import config from "./config/env.js";
 import authRoutes from "./modules/auth/auth.routes.js";
 import usersRoutes from "./modules/users/users.routes.js";
 import messagesRoutes from "./modules/messages/messages.routes.js";
+import notificationRoutes from "./modules/notifications/notification.routes.js";
 import { errorHandler, notFoundHandler } from "./middlewares/errorHandler.js";
 
 export function createApp() {
@@ -22,6 +23,7 @@ export function createApp() {
   app.use("/api/auth", authRoutes);
   app.use("/api/users", usersRoutes);
   app.use("/api/messages", messagesRoutes);
+  app.use("/api/notifications", notificationRoutes);
 
   app.use("/api", notFoundHandler);
   app.use(errorHandler);

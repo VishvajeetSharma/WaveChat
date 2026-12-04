@@ -1,4 +1,5 @@
 import pool from "../../config/db.js";
+import logger from "../../utils/logger.js";
 
 const MESSAGE_COLUMNS = "id, sender_id, receiver_id, body, delivered_at, read_at, created_at";
 
@@ -77,6 +78,105 @@ export const messagesRepository = {
       [senderId, receiverId, body]
     );
     return rows[0];
+  },
+
+  async createWithNotification({ senderId, senderUsername, receiverId, body }) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+
+      const receiver = await client.query(
+        "SELECT id, username FROM users WHERE id = $1",
+        [receiverId]
+      );
+      if (receiver.rowCount === 0) {
+        const error = new Error("Recipient not found");
+        error.isOperational = true;
+        error.statusCode = 404;
+        throw error;
+      }
+
+      const messageResult = await client.query(
+        `INSERT INTO messages (sender_id, receiver_id, body)
+         VALUES ($1, $2, $3)
+         RETURNING ${MESSAGE_COLUMNS}`,
+        [senderId, receiverId, body]
+      );
+      const message = messageResult.rows[0];
+
+      await client.query("SAVEPOINT notification_savepoint");
+      try {
+        const preferences = await client.query(
+          `SELECT desktop_enabled, message_previews_enabled, sound_enabled,
+                  show_when_chat_open, muted_conversation_ids
+             FROM notification_preferences
+            WHERE user_id = $1`,
+          [receiverId]
+        );
+        const preference = preferences.rows[0] || {
+          desktop_enabled: true,
+          message_previews_enabled: true,
+          sound_enabled: true,
+          show_when_chat_open: false,
+          muted_conversation_ids: [],
+        };
+
+        const title = senderUsername ? `${senderUsername}` : "New message";
+        const notificationBody = preference.message_previews_enabled
+          ? body.slice(0, 240)
+          : "You have received a new message.";
+
+        const notificationResult = await client.query(
+          `INSERT INTO notifications
+             (user_id, sender_id, message_id, conversation_id, type, title, body)
+           VALUES ($1, $2, $3, $4, 'message', $5, $6)
+           ON CONFLICT (message_id, user_id) DO NOTHING
+           RETURNING id, user_id, sender_id, message_id, conversation_id,
+                     type, title, body, is_read, created_at`,
+          [receiverId, senderId, message.id, senderId, title, notificationBody]
+        );
+        const notification = notificationResult.rows[0] || null;
+
+        const muted = preference.muted_conversation_ids?.includes(senderId) || false;
+        if (notification && preference.desktop_enabled !== false && !muted) {
+          await client.query(
+            `INSERT INTO notification_outbox
+               (notification_id, event_type, payload)
+             VALUES ($1, 'message.new', $2::jsonb)
+             ON CONFLICT DO NOTHING`,
+            [
+              notification.id,
+              JSON.stringify({
+                notificationId: notification.id,
+                messageId: message.id,
+                conversationId: senderId,
+                receiverId,
+                senderId,
+                title,
+                body: notificationBody,
+                url: `/chat/${senderId}`,
+                showWhenChatOpen: preference.show_when_chat_open,
+                soundEnabled: preference.sound_enabled,
+                muted: false,
+              }),
+            ]
+          );
+        }
+        await client.query("RELEASE SAVEPOINT notification_savepoint");
+      } catch (notificationError) {
+        await client.query("ROLLBACK TO SAVEPOINT notification_savepoint");
+        await client.query("RELEASE SAVEPOINT notification_savepoint");
+        logger.error("Notification persistence failed; message remains delivered:", notificationError);
+      }
+
+      await client.query("COMMIT");
+      return message;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   },
 };
 

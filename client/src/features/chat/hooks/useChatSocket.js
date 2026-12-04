@@ -50,6 +50,30 @@ export function useChatSocket(currentUserId) {
   const messagesRef = useRef(messagesByUser);
   messagesRef.current = messagesByUser;
 
+  useEffect(() => {
+    if (!("BroadcastChannel" in window)) return;
+    const channel = new BroadcastChannel("wavechat-active-chat");
+    const publishActiveChat = () => {
+      channel.postMessage({
+        type: "active-chat",
+        conversationId: activeId,
+        pageIsForegrounded:
+          document.visibilityState === "visible" && document.hasFocus(),
+      });
+    };
+
+    publishActiveChat();
+    window.addEventListener("focus", publishActiveChat);
+    window.addEventListener("blur", publishActiveChat);
+    document.addEventListener("visibilitychange", publishActiveChat);
+    return () => {
+      window.removeEventListener("focus", publishActiveChat);
+      window.removeEventListener("blur", publishActiveChat);
+      document.removeEventListener("visibilitychange", publishActiveChat);
+      channel.close();
+    };
+  }, [activeId]);
+
   /* ---------- small state helpers (all stable) ---------- */
 
   const patchConversation = useCallback((userId, patchFn) => {
@@ -165,6 +189,16 @@ export function useChatSocket(currentUserId) {
 
       // Incoming message while the chat is open and visible -> seen right away.
       if (!mine && viewing) socket.emit("message:read", { senderId: otherId });
+      if (!mine && !viewing) {
+        window.dispatchEvent(new CustomEvent("wavechat:notification", {
+          detail: {
+            senderId: otherId,
+            title: message.sender_username || "New message",
+            body: message.body,
+            createdAt: message.created_at,
+          },
+        }));
+      }
     };
 
     const handleDelivered = ({ by, ids, deliveredAt }) => {

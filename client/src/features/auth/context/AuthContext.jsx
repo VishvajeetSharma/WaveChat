@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import authApi from "../api/auth.api.js";
 import { extractApiError } from "../../../lib/apiClient.js";
 import { connectSocket, disconnectSocket } from "../../../lib/socketClient.js";
+import notificationApi from "../../notifications/api/notification.api.js";
 
 const USER_STORAGE_KEY = "chat_user";
 const TOKEN_STORAGE_KEY = "chat_token";
@@ -50,6 +51,21 @@ export function AuthProvider({ children }) {
   }, []);
 
   const logout = useCallback(() => {
+    (async () => {
+      try {
+        if ("serviceWorker" in navigator) {
+          const registration = await navigator.serviceWorker.ready;
+          const subscription = await registration.pushManager.getSubscription();
+          if (subscription) {
+            await notificationApi.unsubscribe(subscription.endpoint);
+            await subscription.unsubscribe();
+          }
+        }
+      } catch (error) {
+        console.error("Could not remove push subscription on logout:", error);
+      }
+    })();
+
     localStorage.removeItem(USER_STORAGE_KEY);
     localStorage.removeItem(TOKEN_STORAGE_KEY);
     disconnectSocket();
