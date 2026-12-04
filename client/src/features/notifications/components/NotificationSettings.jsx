@@ -18,6 +18,7 @@ export default function NotificationSettings() {
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const bellRef = useRef(null);
+  const settingsRef = useRef(null);
   const [dropdownPosition, setDropdownPosition] = useState(null);
 
   const updateDropdownPosition = useCallback(() => {
@@ -26,13 +27,14 @@ export default function NotificationSettings() {
 
     const bounds = bell.getBoundingClientRect();
     const top = Math.max(12, Math.min(bounds.bottom + 8, window.innerHeight - 160));
-    const dropdownWidth = Math.min(340, window.innerWidth - 24);
+    const dropdownWidth = Math.min(380, window.innerWidth - 24);
+    const left = Math.max(
+      12,
+      Math.min(bounds.right + 8, window.innerWidth - dropdownWidth - 12)
+    );
     setDropdownPosition({
       top,
-      right: Math.min(
-        Math.max(12, window.innerWidth - bounds.right),
-        Math.max(12, window.innerWidth - dropdownWidth - 12)
-      ),
+      left,
       maxHeight: Math.max(80, Math.min(520, window.innerHeight - top - 12)),
     });
   }, []);
@@ -67,9 +69,21 @@ export default function NotificationSettings() {
   useEffect(() => {
     if (!open) return undefined;
     updateDropdownPosition();
+
+    const handleOutsideClick = (event) => {
+      if (!settingsRef.current?.contains(event.target)) setOpen(false);
+    };
+    const handleEscape = (event) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+
+    document.addEventListener("pointerdown", handleOutsideClick);
+    document.addEventListener("keydown", handleEscape);
     window.addEventListener("resize", updateDropdownPosition);
     window.addEventListener("scroll", updateDropdownPosition, true);
     return () => {
+      document.removeEventListener("pointerdown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
       window.removeEventListener("resize", updateDropdownPosition);
       window.removeEventListener("scroll", updateDropdownPosition, true);
     };
@@ -109,13 +123,14 @@ export default function NotificationSettings() {
   const preferenceValues = preferences ? snakePreferences(preferences) : null;
 
   return (
-    <div className="notification-settings">
+    <div className="notification-settings" ref={settingsRef}>
       <button
         ref={bellRef}
         type="button"
         className="notification-bell"
         onClick={openHistory}
         aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ""}`}
+        aria-expanded={open}
       >
         <svg
           width="18"
@@ -135,12 +150,34 @@ export default function NotificationSettings() {
       </button>
 
       {open && (
-        <div className="notification-dropdown" style={dropdownPosition}>
+        <div
+          className="notification-dropdown"
+          style={dropdownPosition}
+          role="dialog"
+          aria-label="Notifications"
+        >
           <div className="notification-dropdown-header">
-            <strong>Notifications</strong>
-            {unreadCount > 0 && (
-              <button type="button" onClick={markAllRead}>Mark all read</button>
-            )}
+            <div>
+              <span className="notification-eyebrow">Inbox</span>
+              <strong>Notifications</strong>
+            </div>
+            <div className="notification-header-actions">
+              {unreadCount > 0 && (
+                <button className="mark-read-btn" type="button" onClick={markAllRead}>
+                  Mark all read
+                </button>
+              )}
+              <button
+                className="notification-close"
+                type="button"
+                aria-label="Close notifications"
+                onClick={() => setOpen(false)}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                  <path d="M18 6 6 18M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
           </div>
 
           {notifications.length === 0 ? (
