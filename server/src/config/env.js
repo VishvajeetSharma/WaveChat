@@ -8,6 +8,7 @@ function required(name, value) {
 }
 
 const nodeEnv = process.env.NODE_ENV || "development";
+const jwtSecret = required("JWT_SECRET", process.env.JWT_SECRET);
 
 export const config = {
   nodeEnv,
@@ -24,8 +25,10 @@ export const config = {
   },
 
   jwt: {
-    secret: required("JWT_SECRET", process.env.JWT_SECRET),
-    expiresIn: process.env.JWT_EXPIRES_IN || "7d",
+    secret: jwtSecret,
+    refreshSecret: process.env.JWT_REFRESH_SECRET || `${jwtSecret}:refresh`,
+    expiresIn: process.env.JWT_EXPIRES_IN || "15m",
+    refreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || "30d",
   },
 
   clientOrigins: (process.env.CLIENT_ORIGIN || "http://localhost:5173")

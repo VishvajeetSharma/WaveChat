@@ -20,8 +20,51 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     if (token) connectSocket(token);
     else disconnectSocket();
-    setReady(true);
   }, [token]);
+
+  useEffect(() => {
+    const onTokenRefreshed = (event) => setToken(event.detail);
+    const onSessionExpired = () => {
+      localStorage.removeItem(USER_STORAGE_KEY);
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+      setUser(null);
+      setToken(null);
+    };
+    window.addEventListener("auth:token-refreshed", onTokenRefreshed);
+    window.addEventListener("auth:session-expired", onSessionExpired);
+    return () => {
+      window.removeEventListener("auth:token-refreshed", onTokenRefreshed);
+      window.removeEventListener("auth:session-expired", onSessionExpired);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (token) {
+      setReady(true);
+      return undefined;
+    }
+
+    let active = true;
+    authApi
+      .refresh()
+      .then((data) => {
+        if (active) persist(data.user, data.token);
+      })
+      .catch((error) => {
+        localStorage.removeItem(USER_STORAGE_KEY);
+        localStorage.removeItem(TOKEN_STORAGE_KEY);
+        if (error.response?.status !== 401) {
+          console.error("Could not restore the authentication session:", error);
+        }
+      })
+      .finally(() => {
+        if (active) setReady(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const persist = (nextUser, nextToken) => {
     localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(nextUser));
@@ -50,14 +93,15 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  const logout = useCallback(() => {
-    (async () => {
+  const logout = useCallback(async () => {
+    const accessToken = localStorage.getItem(TOKEN_STORAGE_KEY);
+    const pushCleanup = (async () => {
       try {
         if ("serviceWorker" in navigator) {
           const registration = await navigator.serviceWorker.ready;
           const subscription = await registration.pushManager.getSubscription();
           if (subscription) {
-            await notificationApi.unsubscribe(subscription.endpoint);
+            await notificationApi.unsubscribe(subscription.endpoint, accessToken);
             await subscription.unsubscribe();
           }
         }
@@ -65,12 +109,16 @@ export function AuthProvider({ children }) {
         console.error("Could not remove push subscription on logout:", error);
       }
     })();
+    const serverLogout = authApi.logout().catch((error) => {
+      console.error("Could not revoke the refresh token on logout:", error);
+    });
 
     localStorage.removeItem(USER_STORAGE_KEY);
     localStorage.removeItem(TOKEN_STORAGE_KEY);
     disconnectSocket();
     setUser(null);
     setToken(null);
+    await Promise.all([pushCleanup, serverLogout]);
   }, []);
 
   const value = useMemo(

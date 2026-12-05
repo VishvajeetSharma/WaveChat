@@ -1,7 +1,23 @@
 import usersRepository from "../users/users.repository.js";
+import authSessionsRepository from "./auth-sessions.repository.js";
 import { hashPassword, comparePassword } from "../../utils/password.js";
-import { signAuthToken } from "../../utils/jwt.js";
+import {
+  signAuthToken,
+  signRefreshToken,
+  verifyRefreshToken,
+} from "../../utils/jwt.js";
 import { AppError } from "../../errors/AppError.js";
+
+async function issueTokens(user) {
+  const token = signAuthToken(user);
+  const refresh = signRefreshToken(user);
+  await authSessionsRepository.create({
+    jti: refresh.jti,
+    userId: user.id,
+    expiresAt: refresh.expiresAt,
+  });
+  return { token, refreshToken: refresh.token };
+}
 
 export const authService = {
   async signup({ username, password }) {
@@ -12,9 +28,9 @@ export const authService = {
 
     const passwordHash = await hashPassword(password);
     const user = await usersRepository.create({ username, passwordHash });
-    const token = signAuthToken(user);
+    const tokens = await issueTokens(user);
 
-    return { token, user: { id: user.id, username: user.username } };
+    return { ...tokens, user: { id: user.id, username: user.username } };
   },
 
   async login({ username, password }) {
@@ -29,9 +45,44 @@ export const authService = {
     }
 
     await usersRepository.touchLastSeen(user.id);
-    const token = signAuthToken(user);
+    const tokens = await issueTokens(user);
 
-    return { token, user: { id: user.id, username: user.username } };
+    return { ...tokens, user: { id: user.id, username: user.username } };
+  },
+
+  async refresh(refreshToken) {
+    let payload;
+    try {
+      payload = verifyRefreshToken(refreshToken);
+    } catch {
+      throw AppError.unauthorized("Invalid or expired refresh token");
+    }
+
+    const user = { id: payload.sub, username: payload.username };
+    const token = signAuthToken(user);
+    const refresh = signRefreshToken(user);
+    const rotated = await authSessionsRepository.rotate({
+      currentJti: payload.jti,
+      nextJti: refresh.jti,
+      userId: user.id,
+      expiresAt: refresh.expiresAt,
+    });
+    if (!rotated) {
+      throw AppError.unauthorized("Refresh token has expired or was revoked");
+    }
+
+    return { token, refreshToken: refresh.token, user };
+  },
+
+  async logout(refreshToken) {
+    if (!refreshToken) return;
+    let payload;
+    try {
+      payload = verifyRefreshToken(refreshToken);
+    } catch {
+      return;
+    }
+    await authSessionsRepository.revoke(payload.jti);
   },
 };
 

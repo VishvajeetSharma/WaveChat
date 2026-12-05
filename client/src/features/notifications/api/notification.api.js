@@ -11,9 +11,11 @@ export const notificationApi = {
       .post("/notifications/subscribe", subscription)
       .then((response) => response.data.subscription);
   },
-  unsubscribe(endpoint) {
+  unsubscribe(endpoint, accessToken) {
     return apiClient
-      .post("/notifications/unsubscribe", { endpoint })
+      .post("/notifications/unsubscribe", { endpoint }, {
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+      })
       .then((response) => response.data);
   },
   list(limit = 20, before) {

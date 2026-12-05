@@ -5,6 +5,7 @@ import asyncHandler from "../../errors/asyncHandler.js";
 import authController from "./auth.controller.js";
 import { signupSchema, loginSchema } from "../../validators/auth.validator.js";
 import config from "../../config/env.js";
+import requireTrustedOrigin from "./auth-origin.js";
 
 const router = Router();
 
@@ -17,9 +18,9 @@ const authLimiter = rateLimit({
   message: { error: "Too many attempts. Please try again later." },
 });
 
-router.use(authLimiter);
-
-router.post("/signup", validate(signupSchema), asyncHandler(authController.signup));
-router.post("/login", validate(loginSchema), asyncHandler(authController.login));
+router.post("/signup", authLimiter, validate(signupSchema), asyncHandler(authController.signup));
+router.post("/login", authLimiter, validate(loginSchema), asyncHandler(authController.login));
+router.post("/refresh", requireTrustedOrigin, asyncHandler(authController.refresh));
+router.post("/logout", requireTrustedOrigin, asyncHandler(authController.logout));
 
 export default router;

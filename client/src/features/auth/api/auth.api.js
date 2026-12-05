@@ -1,4 +1,7 @@
-import apiClient from "../../../lib/apiClient.js";
+import apiClient, {
+  logoutSession,
+  refreshAccessToken,
+} from "../../../lib/apiClient.js";
 
 export const authApi = {
   login(username, password) {
@@ -6,6 +9,12 @@ export const authApi = {
   },
   signup(username, password) {
     return apiClient.post("/auth/signup", { username, password }).then((r) => r.data);
+  },
+  refresh() {
+    return refreshAccessToken();
+  },
+  logout() {
+    return logoutSession();
   },
 };
 

@@ -31,7 +31,9 @@ services:
       PGUSER: postgres
       PGPASSWORD: postgres
       JWT_SECRET: ${JWT_SECRET:-change-this-to-a-long-random-string}
-      JWT_EXPIRES_IN: 7d
+      JWT_EXPIRES_IN: 15m
+      JWT_REFRESH_EXPIRES_IN: 30d
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-}
       CLIENT_ORIGIN: http://localhost:5173
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
