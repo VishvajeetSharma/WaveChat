@@ -14,10 +14,13 @@ export default function Conversation({
   typing,
   onSend,
   onRetry,
+  onEditMessage,
+  onDeleteMessage,
   onTyping,
   onBack,
 }) {
   const [draft, setDraft] = useState("");
+  const [messageActionError, setMessageActionError] = useState("");
   const listRef = useRef(null);
   const inputRef = useRef(null);
   const typingTimeout = useRef(null);
@@ -59,6 +62,26 @@ export default function Conversation({
     clearTimeout(typingTimeout.current);
   };
 
+  const handleEditMessage = async (messageId, body) => {
+    setMessageActionError("");
+    try {
+      await onEditMessage(messageId, body);
+      return true;
+    } catch (error) {
+      setMessageActionError(error.message);
+      return false;
+    }
+  };
+
+  const handleDeleteMessage = async (message) => {
+    setMessageActionError("");
+    try {
+      await onDeleteMessage(message);
+    } catch (error) {
+      setMessageActionError(error.message);
+    }
+  };
+
   const handleKeyDown = (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -98,6 +121,11 @@ export default function Conversation({
       </div>
 
       <div className="message-list" ref={listRef}>
+        {messageActionError && (
+          <div className="message-action-error" role="alert">
+            {messageActionError}
+          </div>
+        )}
         {messages.map((m, i) => {
           const prev = messages[i - 1];
           const day = formatDayLabel(m.created_at);
@@ -118,6 +146,8 @@ export default function Conversation({
                 mine={m.sender_id === currentUserId}
                 startsGroup={startsGroup}
                 onRetry={onRetry}
+                onEdit={handleEditMessage}
+                onDelete={handleDeleteMessage}
               />
             </div>
           );

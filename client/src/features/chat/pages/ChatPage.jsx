@@ -23,6 +23,8 @@ export default function ChatPage() {
     isTypingFromActive,
     sendMessage,
     retryMessage,
+    updateMessage,
+    deleteMessage,
     setTyping,
   } = useChatSocket(user.id);
 
@@ -79,6 +81,8 @@ export default function ChatPage() {
         typing={isTypingFromActive}
         onSend={sendMessage}
         onRetry={retryMessage}
+        onEditMessage={updateMessage}
+        onDeleteMessage={deleteMessage}
         onTyping={setTyping}
         onBack={() => setActiveId(null)}
       />

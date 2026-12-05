@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getSocket } from "../../../lib/socketClient.js";
+import { extractApiError } from "../../../lib/apiClient.js";
 import chatApi from "../api/chat.api.js";
 
 const tabIsVisible = () => document.visibilityState === "visible";
@@ -49,6 +50,7 @@ export function useChatSocket(currentUserId) {
   activeIdRef.current = activeId;
   const messagesRef = useRef(messagesByUser);
   messagesRef.current = messagesByUser;
+  const deletedMessageIds = useRef(new Set());
 
   useEffect(() => {
     if (!("BroadcastChannel" in window)) return;
@@ -141,14 +143,17 @@ export function useChatSocket(currentUserId) {
       setMessagesByUser((prev) => {
         const current = prev[activeId] || [];
         const currentById = new Map(current.map((m) => [m.id, m]));
-        const fetchedIds = new Set(fetched.map((m) => m.id));
+        const visibleFetched = fetched.filter((m) => !deletedMessageIds.current.has(m.id));
+        const fetchedIds = new Set(visibleFetched.map((m) => m.id));
 
         // Server copy is the base; keep any receipt/clientId we already learned live.
-        const merged = fetched.map((m) => {
+        const merged = visibleFetched.map((m) => {
           const live = currentById.get(m.id);
           return live
             ? {
                 ...m,
+              body: live.edited_at ? live.body : m.body,
+              edited_at: live.edited_at || m.edited_at,
                 clientId: live.clientId,
                 delivered_at: m.delivered_at || live.delivered_at || null,
                 read_at: m.read_at || live.read_at || null,
@@ -256,6 +261,42 @@ export function useChatSocket(currentUserId) {
       setTypingFrom(isTyping ? userId : null);
     };
 
+    const handleMessageUpdated = (message) => {
+      const otherId = message.sender_id === currentUserId ? message.receiver_id : message.sender_id;
+      upsertInConversation(otherId, message);
+      applyToContacts(otherId, message, { countUnread: false });
+    };
+
+    const handleMessageDeleted = ({ messageId, senderId, receiverId }) => {
+      if (!Number.isInteger(messageId)) return;
+      deletedMessageIds.current.add(messageId);
+      const otherId = senderId === currentUserId ? receiverId : senderId;
+      setMessagesByUser((prev) => ({
+        ...prev,
+        [otherId]: (prev[otherId] || []).filter((message) => message.id !== messageId),
+      }));
+
+      const remaining = (messagesRef.current[otherId] || []).filter(
+        (message) => message.id !== messageId
+      );
+      const latest = remaining[remaining.length - 1];
+      setContacts((prev) =>
+        prev.map((contact) =>
+          contact.id === otherId && contact.last_message_id === messageId
+            ? {
+                ...contact,
+                last_message_id: latest?.id || null,
+                last_message_body: latest?.body || null,
+                last_message_at: latest?.created_at || null,
+                last_message_sender_id: latest?.sender_id || null,
+                last_message_delivered_at: latest?.delivered_at || null,
+                last_message_read_at: latest?.read_at || null,
+              }
+            : contact
+        )
+      );
+    };
+
     const handleConnect = () => {
       socket.emit("presence:get");
     };
@@ -266,6 +307,8 @@ export function useChatSocket(currentUserId) {
     socket.on("presence:update", handlePresence);
     socket.on("presence:snapshot", handlePresenceSnapshot);
     socket.on("message:typing", handleTyping);
+    socket.on("message:updated", handleMessageUpdated);
+    socket.on("message:deleted", handleMessageDeleted);
     socket.on("connect", handleConnect);
 
     if (socket.connected) handleConnect();
@@ -277,6 +320,8 @@ export function useChatSocket(currentUserId) {
       socket.off("presence:update", handlePresence);
       socket.off("presence:snapshot", handlePresenceSnapshot);
       socket.off("message:typing", handleTyping);
+      socket.off("message:updated", handleMessageUpdated);
+      socket.off("message:deleted", handleMessageDeleted);
       socket.off("connect", handleConnect);
     };
   }, [currentUserId, upsertInConversation, applyToContacts, patchConversation]);
@@ -361,6 +406,57 @@ export function useChatSocket(currentUserId) {
     [patchConversation, emitSend]
   );
 
+  const updateMessage = useCallback(
+    async (messageId, body) => {
+      try {
+        const updated = await chatApi.updateMessage(messageId, body);
+        const otherId = updated.sender_id === currentUserId ? updated.receiver_id : updated.sender_id;
+        upsertInConversation(otherId, updated);
+        applyToContacts(otherId, updated, { countUnread: false });
+        return updated;
+      } catch (error) {
+        throw new Error(extractApiError(error, "Could not edit message"));
+      }
+    },
+    [currentUserId, upsertInConversation, applyToContacts]
+  );
+
+  const deleteMessage = useCallback(
+    async (message) => {
+      try {
+        await chatApi.deleteMessage(message.id);
+        const otherId = message.sender_id === currentUserId ? message.receiver_id : message.sender_id;
+        deletedMessageIds.current.add(message.id);
+        setMessagesByUser((prev) => ({
+          ...prev,
+          [otherId]: (prev[otherId] || []).filter((item) => item.id !== message.id),
+        }));
+        const remaining = (messagesRef.current[otherId] || []).filter(
+          (item) => item.id !== message.id
+        );
+        const latest = remaining[remaining.length - 1];
+        setContacts((prev) =>
+          prev.map((contact) =>
+            contact.id === otherId && contact.last_message_id === message.id
+              ? {
+                  ...contact,
+                  last_message_id: latest?.id || null,
+                  last_message_body: latest?.body || null,
+                  last_message_at: latest?.created_at || null,
+                  last_message_sender_id: latest?.sender_id || null,
+                  last_message_delivered_at: latest?.delivered_at || null,
+                  last_message_read_at: latest?.read_at || null,
+                }
+              : contact
+          )
+        );
+      } catch (error) {
+        throw new Error(extractApiError(error, "Could not delete message"));
+      }
+    },
+    [currentUserId]
+  );
+
   const setTyping = useCallback(
     (isTyping) => {
       const socket = getSocket();
@@ -380,6 +476,8 @@ export function useChatSocket(currentUserId) {
     isTypingFromActive: typingFrom === activeId,
     sendMessage,
     retryMessage,
+    updateMessage,
+    deleteMessage,
     setTyping,
   };
 }

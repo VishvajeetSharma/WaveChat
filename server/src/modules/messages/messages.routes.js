@@ -3,7 +3,11 @@ import authenticate from "../../middlewares/authenticate.js";
 import validate from "../../middlewares/validate.js";
 import asyncHandler from "../../errors/asyncHandler.js";
 import messagesController from "./messages.controller.js";
-import { getConversationSchema } from "../../validators/message.validator.js";
+import {
+  getConversationSchema,
+  messageIdSchema,
+  updateMessageSchema,
+} from "../../validators/message.validator.js";
 
 const router = Router();
 
@@ -13,6 +17,16 @@ router.get(
   "/:userId",
   validate(getConversationSchema),
   asyncHandler(messagesController.getConversation)
+);
+router.patch(
+  "/:id",
+  validate(updateMessageSchema),
+  asyncHandler(messagesController.updateMessage)
+);
+router.delete(
+  "/:id",
+  validate(messageIdSchema),
+  asyncHandler(messagesController.deleteMessage)
 );
 
 export default router;

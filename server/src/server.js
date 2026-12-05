@@ -14,7 +14,7 @@ async function main() {
 
   const app = createApp();
   const httpServer = http.createServer(app);
-  initSocketServer(httpServer);
+  app.set("io", initSocketServer(httpServer));
   notificationWorker.start();
 
   httpServer.listen(config.port, "0.0.0.0", () => {

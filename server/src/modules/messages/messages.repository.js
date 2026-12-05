@@ -1,7 +1,8 @@
 import pool from "../../config/db.js";
 import logger from "../../utils/logger.js";
 
-const MESSAGE_COLUMNS = "id, sender_id, receiver_id, body, delivered_at, read_at, created_at";
+const MESSAGE_COLUMNS =
+  "id, sender_id, receiver_id, body, delivered_at, read_at, created_at, edited_at";
 
 export const messagesRepository = {
   async findConversation({ userAId, userBId, before, limit }) {
@@ -78,6 +79,27 @@ export const messagesRepository = {
       [senderId, receiverId, body]
     );
     return rows[0];
+  },
+
+  async updateMessage({ messageId, senderId, body }) {
+    const { rows } = await pool.query(
+      `UPDATE messages
+          SET body = $3, edited_at = now()
+        WHERE id = $1 AND sender_id = $2
+        RETURNING ${MESSAGE_COLUMNS}`,
+      [messageId, senderId, body]
+    );
+    return rows[0] || null;
+  },
+
+  async deleteMessage({ messageId, senderId }) {
+    const { rows } = await pool.query(
+      `DELETE FROM messages
+        WHERE id = $1 AND sender_id = $2
+        RETURNING ${MESSAGE_COLUMNS}`,
+      [messageId, senderId]
+    );
+    return rows[0] || null;
   },
 
   async createWithNotification({ senderId, senderUsername, receiverId, body }) {
