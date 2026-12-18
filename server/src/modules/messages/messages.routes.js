@@ -23,10 +23,15 @@ router.patch(
   validate(updateMessageSchema),
   asyncHandler(messagesController.updateMessage)
 );
+router.post(
+  "/:id/delete-for-me",
+  validate(messageIdSchema),
+  asyncHandler(messagesController.deleteForMe)
+);
 router.delete(
   "/:id",
   validate(messageIdSchema),
-  asyncHandler(messagesController.deleteMessage)
+  asyncHandler(messagesController.deleteForEveryone)
 );
 
 export default router;

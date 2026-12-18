@@ -24,7 +24,8 @@ export default function ChatPage() {
     sendMessage,
     retryMessage,
     updateMessage,
-    deleteMessage,
+    deleteMessageForMe,
+    deleteMessageForEveryone,
     setTyping,
   } = useChatSocket(user.id);
 
@@ -82,7 +83,8 @@ export default function ChatPage() {
         onSend={sendMessage}
         onRetry={retryMessage}
         onEditMessage={updateMessage}
-        onDeleteMessage={deleteMessage}
+        onDeleteForMe={deleteMessageForMe}
+        onDeleteForEveryone={deleteMessageForEveryone}
         onTyping={setTyping}
         onBack={() => setActiveId(null)}
       />

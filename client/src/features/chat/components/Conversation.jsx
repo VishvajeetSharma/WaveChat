@@ -15,7 +15,8 @@ export default function Conversation({
   onSend,
   onRetry,
   onEditMessage,
-  onDeleteMessage,
+  onDeleteForMe,
+  onDeleteForEveryone,
   onTyping,
   onBack,
 }) {
@@ -73,10 +74,19 @@ export default function Conversation({
     }
   };
 
-  const handleDeleteMessage = async (message) => {
+  const handleDeleteForMe = async (message) => {
     setMessageActionError("");
     try {
-      await onDeleteMessage(message);
+      await onDeleteForMe(message);
+    } catch (error) {
+      setMessageActionError(error.message);
+    }
+  };
+
+  const handleDeleteForEveryone = async (message) => {
+    setMessageActionError("");
+    try {
+      await onDeleteForEveryone(message);
     } catch (error) {
       setMessageActionError(error.message);
     }
@@ -147,7 +157,8 @@ export default function Conversation({
                 startsGroup={startsGroup}
                 onRetry={onRetry}
                 onEdit={handleEditMessage}
-                onDelete={handleDeleteMessage}
+                onDeleteForMe={handleDeleteForMe}
+                onDeleteForEveryone={handleDeleteForEveryone}
               />
             </div>
           );

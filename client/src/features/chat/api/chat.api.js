@@ -10,8 +10,11 @@ export const chatApi = {
   updateMessage(messageId, body) {
     return apiClient.patch(`/messages/${messageId}`, { body }).then((r) => r.data.message);
   },
-  deleteMessage(messageId) {
-    return apiClient.delete(`/messages/${messageId}`);
+  deleteMessageForMe(messageId) {
+    return apiClient.post(`/messages/${messageId}/delete-for-me`);
+  },
+  deleteMessageForEveryone(messageId) {
+    return apiClient.delete(`/messages/${messageId}`).then((r) => r.data.message);
   },
 };
 

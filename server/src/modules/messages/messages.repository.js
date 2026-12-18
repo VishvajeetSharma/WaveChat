@@ -2,18 +2,24 @@ import pool from "../../config/db.js";
 import logger from "../../utils/logger.js";
 
 const MESSAGE_COLUMNS =
-  "id, sender_id, receiver_id, body, delivered_at, read_at, created_at, edited_at";
+  "id, sender_id, receiver_id, body, delivered_at, read_at, created_at, edited_at, deleted_for_everyone_at";
 
 export const messagesRepository = {
-  async findConversation({ userAId, userBId, before, limit }) {
-    const params = [userAId, userBId];
+  async findConversation({ userAId, userBId, viewerId, before, limit }) {
+    const params = [userAId, userBId, viewerId];
     // The pair condition is wrapped in its own parentheses so the optional
     // `created_at < before` filter applies to BOTH directions of the chat.
     let query = `
       SELECT ${MESSAGE_COLUMNS}
       FROM messages
       WHERE ((sender_id = $1 AND receiver_id = $2)
-          OR (sender_id = $2 AND receiver_id = $1))`;
+          OR (sender_id = $2 AND receiver_id = $1))
+        AND NOT EXISTS (
+          SELECT 1
+          FROM message_deletions
+          WHERE message_deletions.message_id = messages.id
+            AND message_deletions.user_id = $3
+        )`;
 
     if (before) {
       params.push(before);
@@ -38,6 +44,13 @@ export const messagesRepository = {
           SET read_at = now(),
               delivered_at = COALESCE(delivered_at, now())
         WHERE sender_id = $1 AND receiver_id = $2 AND read_at IS NULL
+          AND deleted_for_everyone_at IS NULL
+          AND NOT EXISTS (
+            SELECT 1
+            FROM message_deletions
+            WHERE message_deletions.message_id = messages.id
+              AND message_deletions.user_id = $2
+          )
         RETURNING id, read_at`,
       [senderId, receiverId]
     );
@@ -82,24 +95,154 @@ export const messagesRepository = {
   },
 
   async updateMessage({ messageId, senderId, body }) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const { rows } = await client.query(
+        `UPDATE messages
+            SET body = $3, edited_at = now()
+          WHERE id = $1 AND sender_id = $2
+            AND deleted_for_everyone_at IS NULL
+            AND created_at >= now() - interval '6 hours'
+          RETURNING ${MESSAGE_COLUMNS}`,
+        [messageId, senderId, body]
+      );
+      const message = rows[0] || null;
+
+      if (message) {
+        await client.query(
+          "UPDATE notifications SET body = $2 WHERE message_id = $1",
+          [messageId, body]
+        );
+        await client.query(
+          `UPDATE notification_outbox
+              SET payload = jsonb_set(payload, '{body}', to_jsonb($2::text), true)
+            WHERE notification_id IN (
+              SELECT id FROM notifications WHERE message_id = $1
+            )
+              AND status = 'pending'`,
+          [messageId, body]
+        );
+      }
+
+      const { rows: hiddenRows } = message
+        ? await client.query(
+            "SELECT user_id FROM message_deletions WHERE message_id = $1",
+            [messageId]
+          )
+        : { rows: [] };
+
+      await client.query("COMMIT");
+      return message
+        ? { message, hiddenUserIds: hiddenRows.map((row) => row.user_id) }
+        : null;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  },
+
+  async findOwnedMessage({ messageId, senderId }) {
     const { rows } = await pool.query(
-      `UPDATE messages
-          SET body = $3, edited_at = now()
-        WHERE id = $1 AND sender_id = $2
-        RETURNING ${MESSAGE_COLUMNS}`,
-      [messageId, senderId, body]
+      `SELECT ${MESSAGE_COLUMNS}
+         FROM messages
+        WHERE id = $1 AND sender_id = $2`,
+      [messageId, senderId]
     );
     return rows[0] || null;
   },
 
-  async deleteMessage({ messageId, senderId }) {
-    const { rows } = await pool.query(
-      `DELETE FROM messages
-        WHERE id = $1 AND sender_id = $2
-        RETURNING ${MESSAGE_COLUMNS}`,
-      [messageId, senderId]
-    );
-    return rows[0] || null;
+  async deleteForEveryone({ messageId, senderId }) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const { rows } = await client.query(
+        `UPDATE messages
+            SET body = 'This message was deleted.',
+                edited_at = NULL,
+                deleted_for_everyone_at = now()
+          WHERE id = $1 AND sender_id = $2
+            AND deleted_for_everyone_at IS NULL
+            AND created_at >= now() - interval '6 hours'
+          RETURNING ${MESSAGE_COLUMNS}`,
+        [messageId, senderId]
+      );
+      const message = rows[0] || null;
+
+      if (message) {
+        await client.query(
+          `UPDATE notifications
+              SET body = 'This message was deleted.',
+                  is_read = TRUE,
+                  read_at = COALESCE(read_at, now())
+            WHERE message_id = $1`,
+          [messageId]
+        );
+        await client.query(
+          `DELETE FROM notification_outbox
+            WHERE notification_id IN (
+              SELECT id FROM notifications WHERE message_id = $1
+            )
+              AND status = 'pending'`,
+          [messageId]
+        );
+      }
+
+      const { rows: hiddenRows } = message
+        ? await client.query(
+            "SELECT user_id FROM message_deletions WHERE message_id = $1",
+            [messageId]
+          )
+        : { rows: [] };
+
+      await client.query("COMMIT");
+      return message
+        ? { message, hiddenUserIds: hiddenRows.map((row) => row.user_id) }
+        : null;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  },
+
+  async deleteForMe({ messageId, userId }) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const { rows } = await client.query(
+        `SELECT ${MESSAGE_COLUMNS}
+           FROM messages
+          WHERE id = $1 AND (sender_id = $2 OR receiver_id = $2)
+          FOR SHARE`,
+        [messageId, userId]
+      );
+      const message = rows[0] || null;
+
+      if (message) {
+        await client.query(
+          `INSERT INTO message_deletions (message_id, user_id)
+           VALUES ($1, $2)
+           ON CONFLICT (message_id, user_id) DO NOTHING`,
+          [messageId, userId]
+        );
+        await client.query(
+          "DELETE FROM notifications WHERE message_id = $1 AND user_id = $2",
+          [messageId, userId]
+        );
+      }
+
+      await client.query("COMMIT");
+      return message;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   },
 
   async createWithNotification({ senderId, senderUsername, receiverId, body }) {

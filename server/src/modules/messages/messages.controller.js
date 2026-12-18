@@ -16,35 +16,55 @@ export const messagesController = {
   },
 
   async updateMessage(req, res) {
-    const message = await messagesService.updateMessage({
+    const { message, hiddenUserIds } = await messagesService.updateMessage({
       messageId: req.params.id,
       senderId: req.user.id,
       body: req.body.body,
     });
 
-    req.app
-      .get("io")
-      .to(`user:${message.sender_id}`)
-      .to(`user:${message.receiver_id}`)
-      .emit("message:updated", message);
+    const io = req.app.get("io");
+    for (const userId of [message.sender_id, message.receiver_id]) {
+      io.to(`user:${userId}`).emit("message:updated", {
+        ...message,
+        hiddenForMe: hiddenUserIds.includes(userId),
+      });
+    }
     res.json({ message });
   },
 
-  async deleteMessage(req, res) {
-    const message = await messagesService.deleteMessage({
+  async deleteForEveryone(req, res) {
+    const { message, hiddenUserIds } = await messagesService.deleteForEveryone({
       messageId: req.params.id,
       senderId: req.user.id,
     });
 
-    req.app
-      .get("io")
-      .to(`user:${message.sender_id}`)
-      .to(`user:${message.receiver_id}`)
-      .emit("message:deleted", {
-        messageId: message.id,
-        senderId: message.sender_id,
-        receiverId: message.receiver_id,
+    const io = req.app.get("io");
+    for (const userId of [message.sender_id, message.receiver_id]) {
+      io.to(`user:${userId}`).emit("message:deleted-for-everyone", {
+        ...message,
+        hiddenForMe: hiddenUserIds.includes(userId),
+        wasUnread:
+          userId === message.receiver_id &&
+          !message.read_at &&
+          !hiddenUserIds.includes(userId),
       });
+    }
+    res.json({ message });
+  },
+
+  async deleteForMe(req, res) {
+    const message = await messagesService.deleteForMe({
+      messageId: req.params.id,
+      userId: req.user.id,
+    });
+
+    req.app.get("io").to(`user:${req.user.id}`).emit("message:deleted-for-me", {
+      messageId: message.id,
+      userId: req.user.id,
+      senderId: message.sender_id,
+      receiverId: message.receiver_id,
+      wasUnread: message.receiver_id === req.user.id && !message.read_at,
+    });
     res.json({ deleted: true });
   },
 };

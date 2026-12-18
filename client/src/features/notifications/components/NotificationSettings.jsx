@@ -67,6 +67,28 @@ export default function NotificationSettings() {
   }, [open]);
 
   useEffect(() => {
+    const refreshNotificationHistory = async () => {
+      try {
+        setUnreadCount(await notificationApi.unreadCount());
+      } catch (error) {
+        console.error("Could not refresh notification count:", error);
+      }
+
+      if (open) {
+        try {
+          setNotifications(await notificationApi.list());
+        } catch (error) {
+          console.error("Could not refresh notifications:", error);
+        }
+      }
+    };
+
+    window.addEventListener("wavechat:notifications-refresh", refreshNotificationHistory);
+    return () =>
+      window.removeEventListener("wavechat:notifications-refresh", refreshNotificationHistory);
+  }, [open]);
+
+  useEffect(() => {
     if (!open) return undefined;
     updateDropdownPosition();
 

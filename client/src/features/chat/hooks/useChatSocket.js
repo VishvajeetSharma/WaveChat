@@ -9,6 +9,10 @@ function newClientId() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+function refreshNotificationUi() {
+  window.dispatchEvent(new Event("wavechat:notifications-refresh"));
+}
+
 /**
  * Insert or update a message. Matches by server id, or by clientId so the
  * optimistic bubble is replaced in place (no duplicate, no remount).
@@ -50,7 +54,7 @@ export function useChatSocket(currentUserId) {
   activeIdRef.current = activeId;
   const messagesRef = useRef(messagesByUser);
   messagesRef.current = messagesByUser;
-  const deletedMessageIds = useRef(new Set());
+  const hiddenMessageIds = useRef(new Set());
 
   useEffect(() => {
     if (!("BroadcastChannel" in window)) return;
@@ -131,6 +135,44 @@ export function useChatSocket(currentUserId) {
     loadContacts();
   }, [loadContacts]);
 
+  const hideMessageInConversation = useCallback((otherId, messageId, wasUnread = false) => {
+    const alreadyHidden = hiddenMessageIds.current.has(messageId);
+    hiddenMessageIds.current.add(messageId);
+    setMessagesByUser((prev) => ({
+      ...prev,
+      [otherId]: (prev[otherId] || []).filter((message) => message.id !== messageId),
+    }));
+
+    const remaining = (messagesRef.current[otherId] || []).filter(
+      (message) => message.id !== messageId
+    );
+    const latest = remaining[remaining.length - 1];
+    setContacts((prev) =>
+      prev.map((contact) =>
+        contact.id === otherId && contact.last_message_id === messageId
+          ? {
+              ...contact,
+              unread_count:
+                wasUnread && !alreadyHidden
+                  ? Math.max((contact.unread_count || 0) - 1, 0)
+                  : contact.unread_count,
+              last_message_id: latest?.id || null,
+              last_message_body: latest?.body || null,
+              last_message_at: latest?.created_at || null,
+              last_message_sender_id: latest?.sender_id || null,
+              last_message_delivered_at: latest?.delivered_at || null,
+              last_message_read_at: latest?.read_at || null,
+            }
+          : contact
+      )
+    );
+    if (!alreadyHidden) {
+      loadContacts().catch((error) =>
+        console.error("Could not refresh contacts after hiding a message:", error)
+      );
+    }
+  }, [loadContacts]);
+
   /* ---------- history for the open conversation ---------- */
 
   useEffect(() => {
@@ -143,7 +185,7 @@ export function useChatSocket(currentUserId) {
       setMessagesByUser((prev) => {
         const current = prev[activeId] || [];
         const currentById = new Map(current.map((m) => [m.id, m]));
-        const visibleFetched = fetched.filter((m) => !deletedMessageIds.current.has(m.id));
+        const visibleFetched = fetched.filter((m) => !hiddenMessageIds.current.has(m.id));
         const fetchedIds = new Set(visibleFetched.map((m) => m.id));
 
         // Server copy is the base; keep any receipt/clientId we already learned live.
@@ -152,8 +194,14 @@ export function useChatSocket(currentUserId) {
           return live
             ? {
                 ...m,
-              body: live.edited_at ? live.body : m.body,
-              edited_at: live.edited_at || m.edited_at,
+                body: m.deleted_for_everyone_at
+                  ? m.body
+                  : live.edited_at
+                    ? live.body
+                    : m.body,
+                edited_at: m.deleted_for_everyone_at ? null : live.edited_at || m.edited_at,
+                deleted_for_everyone_at:
+                  m.deleted_for_everyone_at || live.deleted_for_everyone_at || null,
                 clientId: live.clientId,
                 delivered_at: m.delivered_at || live.delivered_at || null,
                 read_at: m.read_at || live.read_at || null,
@@ -184,6 +232,7 @@ export function useChatSocket(currentUserId) {
     if (!socket) return;
 
     const handleNewMessage = (message) => {
+      if (hiddenMessageIds.current.has(message.id)) return;
       const mine = message.sender_id === currentUserId;
       const otherId = mine ? message.receiver_id : message.sender_id;
 
@@ -262,39 +311,46 @@ export function useChatSocket(currentUserId) {
     };
 
     const handleMessageUpdated = (message) => {
+      if (message.hiddenForMe) return;
       const otherId = message.sender_id === currentUserId ? message.receiver_id : message.sender_id;
       upsertInConversation(otherId, message);
       applyToContacts(otherId, message, { countUnread: false });
     };
 
-    const handleMessageDeleted = ({ messageId, senderId, receiverId }) => {
-      if (!Number.isInteger(messageId)) return;
-      deletedMessageIds.current.add(messageId);
-      const otherId = senderId === currentUserId ? receiverId : senderId;
-      setMessagesByUser((prev) => ({
-        ...prev,
-        [otherId]: (prev[otherId] || []).filter((message) => message.id !== messageId),
-      }));
+    const handleMessageDeletedForEveryone = (message) => {
+      if (currentUserId === message.receiver_id) refreshNotificationUi();
+      const otherId =
+        message.sender_id === currentUserId ? message.receiver_id : message.sender_id;
+      if (message.hiddenForMe) {
+        hideMessageInConversation(otherId, message.id);
+        return;
+      }
+      if (message.wasUnread) {
+        setContacts((prev) =>
+          prev.map((contact) =>
+            contact.id === otherId
+              ? { ...contact, unread_count: Math.max((contact.unread_count || 0) - 1, 0) }
+              : contact
+          )
+        );
+      }
+      patchConversation(otherId, (current) =>
+        current.id === message.id ? { ...current, ...message } : current
+      );
+      applyToContacts(otherId, message, { countUnread: false });
+    };
 
-      const remaining = (messagesRef.current[otherId] || []).filter(
-        (message) => message.id !== messageId
-      );
-      const latest = remaining[remaining.length - 1];
-      setContacts((prev) =>
-        prev.map((contact) =>
-          contact.id === otherId && contact.last_message_id === messageId
-            ? {
-                ...contact,
-                last_message_id: latest?.id || null,
-                last_message_body: latest?.body || null,
-                last_message_at: latest?.created_at || null,
-                last_message_sender_id: latest?.sender_id || null,
-                last_message_delivered_at: latest?.delivered_at || null,
-                last_message_read_at: latest?.read_at || null,
-              }
-            : contact
-        )
-      );
+    const handleMessageDeletedForMe = ({
+      messageId,
+      userId,
+      senderId,
+      receiverId,
+      wasUnread,
+    }) => {
+      if (userId !== currentUserId || !Number.isInteger(messageId)) return;
+      if (receiverId === currentUserId) refreshNotificationUi();
+      const otherId = senderId === currentUserId ? receiverId : senderId;
+      hideMessageInConversation(otherId, messageId, wasUnread);
     };
 
     const handleConnect = () => {
@@ -308,7 +364,8 @@ export function useChatSocket(currentUserId) {
     socket.on("presence:snapshot", handlePresenceSnapshot);
     socket.on("message:typing", handleTyping);
     socket.on("message:updated", handleMessageUpdated);
-    socket.on("message:deleted", handleMessageDeleted);
+    socket.on("message:deleted-for-everyone", handleMessageDeletedForEveryone);
+    socket.on("message:deleted-for-me", handleMessageDeletedForMe);
     socket.on("connect", handleConnect);
 
     if (socket.connected) handleConnect();
@@ -321,10 +378,17 @@ export function useChatSocket(currentUserId) {
       socket.off("presence:snapshot", handlePresenceSnapshot);
       socket.off("message:typing", handleTyping);
       socket.off("message:updated", handleMessageUpdated);
-      socket.off("message:deleted", handleMessageDeleted);
+      socket.off("message:deleted-for-everyone", handleMessageDeletedForEveryone);
+      socket.off("message:deleted-for-me", handleMessageDeletedForMe);
       socket.off("connect", handleConnect);
     };
-  }, [currentUserId, upsertInConversation, applyToContacts, patchConversation]);
+  }, [
+    currentUserId,
+    upsertInConversation,
+    applyToContacts,
+    patchConversation,
+    hideMessageInConversation,
+  ]);
 
   /* ---------- coming back to the tab = seen ---------- */
 
@@ -421,40 +485,40 @@ export function useChatSocket(currentUserId) {
     [currentUserId, upsertInConversation, applyToContacts]
   );
 
-  const deleteMessage = useCallback(
+  const deleteMessageForMe = useCallback(
     async (message) => {
       try {
-        await chatApi.deleteMessage(message.id);
+        await chatApi.deleteMessageForMe(message.id);
         const otherId = message.sender_id === currentUserId ? message.receiver_id : message.sender_id;
-        deletedMessageIds.current.add(message.id);
-        setMessagesByUser((prev) => ({
-          ...prev,
-          [otherId]: (prev[otherId] || []).filter((item) => item.id !== message.id),
-        }));
-        const remaining = (messagesRef.current[otherId] || []).filter(
-          (item) => item.id !== message.id
-        );
-        const latest = remaining[remaining.length - 1];
-        setContacts((prev) =>
-          prev.map((contact) =>
-            contact.id === otherId && contact.last_message_id === message.id
-              ? {
-                  ...contact,
-                  last_message_id: latest?.id || null,
-                  last_message_body: latest?.body || null,
-                  last_message_at: latest?.created_at || null,
-                  last_message_sender_id: latest?.sender_id || null,
-                  last_message_delivered_at: latest?.delivered_at || null,
-                  last_message_read_at: latest?.read_at || null,
-                }
-              : contact
-          )
-        );
+        const wasUnread = message.receiver_id === currentUserId && !message.read_at;
+        hideMessageInConversation(otherId, message.id, wasUnread);
+        if (message.receiver_id === currentUserId && !getSocket()?.connected) {
+          refreshNotificationUi();
+        }
       } catch (error) {
-        throw new Error(extractApiError(error, "Could not delete message"));
+        throw new Error(extractApiError(error, "Could not delete message for you"));
       }
     },
-    [currentUserId]
+    [currentUserId, hideMessageInConversation]
+  );
+
+  const deleteMessageForEveryone = useCallback(
+    async (message) => {
+      try {
+        const deleted = await chatApi.deleteMessageForEveryone(message.id);
+        const otherId = deleted.sender_id === currentUserId ? deleted.receiver_id : deleted.sender_id;
+        patchConversation(otherId, (current) =>
+          current.id === deleted.id ? { ...current, ...deleted } : current
+        );
+        applyToContacts(otherId, deleted, { countUnread: false });
+        if (deleted.receiver_id === currentUserId && !getSocket()?.connected) {
+          refreshNotificationUi();
+        }
+      } catch (error) {
+        throw new Error(extractApiError(error, "Could not delete message for everyone"));
+      }
+    },
+    [currentUserId, patchConversation, applyToContacts]
   );
 
   const setTyping = useCallback(
@@ -477,7 +541,8 @@ export function useChatSocket(currentUserId) {
     sendMessage,
     retryMessage,
     updateMessage,
-    deleteMessage,
+    deleteMessageForMe,
+    deleteMessageForEveryone,
     setTyping,
   };
 }

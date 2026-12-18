@@ -53,8 +53,14 @@ export const usersRepository = {
        LEFT JOIN LATERAL (
          SELECT id, body, created_at, sender_id, delivered_at, read_at
          FROM messages
-         WHERE (sender_id = u.id AND receiver_id = $1)
-            OR (sender_id = $1 AND receiver_id = u.id)
+         WHERE ((sender_id = u.id AND receiver_id = $1)
+            OR (sender_id = $1 AND receiver_id = u.id))
+           AND NOT EXISTS (
+             SELECT 1
+             FROM message_deletions
+             WHERE message_deletions.message_id = messages.id
+               AND message_deletions.user_id = $1
+           )
          ORDER BY created_at DESC
          LIMIT 1
        ) lm ON true
@@ -62,6 +68,13 @@ export const usersRepository = {
          SELECT COUNT(*)::int AS count
          FROM messages
          WHERE sender_id = u.id AND receiver_id = $1 AND read_at IS NULL
+           AND deleted_for_everyone_at IS NULL
+           AND NOT EXISTS (
+             SELECT 1
+             FROM message_deletions
+             WHERE message_deletions.message_id = messages.id
+               AND message_deletions.user_id = $1
+           )
        ) unread ON true
        WHERE u.id != $1
        ORDER BY lm.created_at DESC NULLS LAST, u.username ASC`,

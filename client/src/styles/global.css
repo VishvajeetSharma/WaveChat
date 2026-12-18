@@ -769,6 +769,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
+  column-gap: 0.3em;
   padding: 0 16px calc(env(safe-area-inset-bottom, 0px));
   color: var(--text-faint);
   font-size: 10.5px;
@@ -1158,7 +1159,7 @@ body,
   z-index: 4;
   top: 27px;
   right: 0;
-  min-width: 158px;
+  min-width: 196px;
   padding: 5px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -1214,6 +1215,11 @@ body,
 .bubble-edited {
   font-style: italic;
   opacity: 0.8;
+}
+
+.deleted-message-body {
+  color: inherit;
+  font-style: italic;
 }
 
 .message-info {

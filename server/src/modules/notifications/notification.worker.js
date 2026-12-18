@@ -110,8 +110,7 @@ export const notificationWorker = {
   },
 
   async processJob(job) {
-    const payload = job.payload;
-    if (!isValidPayload(payload)) {
+    if (!isValidPayload(job.payload)) {
       await pool.query(
         `UPDATE notification_outbox
          SET status = 'failed', last_error = 'Invalid notification payload',
@@ -122,6 +121,24 @@ export const notificationWorker = {
       return;
     }
 
+    const { rows: currentNotifications } = await pool.query(
+      `SELECT n.body, m.deleted_for_everyone_at
+         FROM notifications n
+         JOIN messages m ON m.id = n.message_id
+        WHERE n.id = $1`,
+      [job.notification_id]
+    );
+    if (!currentNotifications.length || currentNotifications[0].deleted_for_everyone_at) {
+      await pool.query(
+        `UPDATE notification_outbox
+         SET status = 'completed', processed_at = now(), last_error = NULL
+         WHERE id = $1`,
+        [job.id]
+      );
+      return;
+    }
+
+    const payload = { ...job.payload, body: currentNotifications[0].body };
     const subscriptions = await notificationRepository.findSubscriptions(payload.receiverId);
     if (subscriptions.length === 0) {
       await pool.query(

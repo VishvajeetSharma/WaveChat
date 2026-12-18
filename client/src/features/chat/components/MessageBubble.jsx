@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { formatClockTime } from "../../../shared/utils/date.js";
 import MessageStatus, { getMessageStatus } from "./MessageStatus.jsx";
 
+const MESSAGE_ACTION_WINDOW_MS = 6 * 60 * 60 * 1000;
+const DELETED_MESSAGE_LABEL = "This message was deleted.";
+
 function formatExactTime(value) {
   if (!value) return null;
   return new Date(value).toLocaleString([], {
@@ -40,7 +43,8 @@ export default function MessageBubble({
   startsGroup,
   onRetry,
   onEdit,
-  onDelete,
+  onDeleteForMe,
+  onDeleteForEveryone,
 }) {
   const status = mine ? getMessageStatus(message) : null;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -48,8 +52,28 @@ export default function MessageBubble({
   const [editing, setEditing] = useState(false);
   const [editBody, setEditBody] = useState(message.body);
   const [saving, setSaving] = useState(false);
+  const [now, setNow] = useState(Date.now());
   const bubbleRef = useRef(null);
-  const canManage = mine && !message.pending && !message.failed;
+  const persisted = Number.isInteger(message.id) && !message.pending && !message.failed;
+  const withinActionWindow =
+    new Date(message.created_at).getTime() + MESSAGE_ACTION_WINDOW_MS >= now;
+  const canDeleteForMe = persisted;
+  const canEdit =
+    mine && persisted && withinActionWindow && !message.deleted_for_everyone_at;
+  const canDeleteForEveryone = canEdit;
+
+  useEffect(() => {
+    if (!mine || !persisted || !Number.isFinite(new Date(message.created_at).getTime())) {
+      return undefined;
+    }
+
+    const expiresAt = new Date(message.created_at).getTime() + MESSAGE_ACTION_WINDOW_MS;
+    const delay = expiresAt - Date.now();
+    if (delay <= 0) return undefined;
+
+    const timer = setTimeout(() => setNow(Date.now()), delay + 1);
+    return () => clearTimeout(timer);
+  }, [message.created_at, mine, persisted]);
 
   useEffect(() => {
     if (!menuOpen && !infoOpen) return undefined;
@@ -94,9 +118,18 @@ export default function MessageBubble({
     }
   };
 
-  const deleteMessage = () => {
+  const deleteForMe = () => {
     setMenuOpen(false);
-    if (window.confirm("Delete this message?")) onDelete(message);
+    if (window.confirm("Delete this message for you? The other person can still see it.")) {
+      onDeleteForMe(message);
+    }
+  };
+
+  const deleteForEveryone = () => {
+    setMenuOpen(false);
+    if (window.confirm("Delete this message for everyone? This cannot be undone.")) {
+      onDeleteForEveryone(message);
+    }
   };
 
   return (
@@ -125,6 +158,8 @@ export default function MessageBubble({
               </button>
             </div>
           </div>
+        ) : message.deleted_for_everyone_at ? (
+          <span className="deleted-message-body">{DELETED_MESSAGE_LABEL}</span>
         ) : (
           message.body
         )}
@@ -171,25 +206,37 @@ export default function MessageBubble({
                 <MenuIcon name="info" />
                 <span>Info</span>
               </button>
-              {canManage && (
-                <>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setEditBody(message.body);
-                      setEditing(true);
-                      setMenuOpen(false);
-                    }}
-                  >
-                    <MenuIcon name="edit" />
-                    <span>Edit</span>
-                  </button>
-                  <button type="button" role="menuitem" className="delete" onClick={deleteMessage}>
-                    <MenuIcon name="delete" />
-                    <span>Delete</span>
-                  </button>
-                </>
+              {canEdit && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setEditBody(message.body);
+                    setEditing(true);
+                    setMenuOpen(false);
+                    setInfoOpen(false);
+                  }}
+                >
+                  <MenuIcon name="edit" />
+                  <span>Edit</span>
+                </button>
+              )}
+              {canDeleteForMe && (
+                <button type="button" role="menuitem" className="delete" onClick={deleteForMe}>
+                  <MenuIcon name="delete" />
+                  <span>Delete for me</span>
+                </button>
+              )}
+              {canDeleteForEveryone && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="delete"
+                  onClick={deleteForEveryone}
+                >
+                  <MenuIcon name="delete" />
+                  <span>Delete for everyone</span>
+                </button>
               )}
             </div>
           )}

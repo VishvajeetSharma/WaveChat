@@ -30,7 +30,7 @@ export default function SignupPage() {
         <div className="brand brand-lg">
           <WaveMark full size={260} />
         </div>
-        <p className="auth-tagline">Private messaging, line by line</p>
+        <p className="auth-tagline">Direct Messaging, Made Simple.</p>
 
         {error && <div className="form-error">{error}</div>}
 
