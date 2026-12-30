@@ -4,6 +4,10 @@ import logger from "../../utils/logger.js";
 const MESSAGE_COLUMNS =
   "id, sender_id, receiver_id, body, delivered_at, read_at, created_at, edited_at, deleted_for_everyone_at";
 
+export function notificationBodyForPreference(messagePreviewsEnabled, body) {
+  return messagePreviewsEnabled ? body.slice(0, 240) : "You have received a new message.";
+}
+
 export const messagesRepository = {
   async findConversation({ userAId, userBId, viewerId, before, limit }) {
     const params = [userAId, userBId, viewerId];
@@ -110,9 +114,19 @@ export const messagesRepository = {
       const message = rows[0] || null;
 
       if (message) {
+        const preferences = await client.query(
+          `SELECT message_previews_enabled
+             FROM notification_preferences
+            WHERE user_id = $1`,
+          [message.receiver_id]
+        );
+        const notificationBody = notificationBodyForPreference(
+          preferences.rows[0]?.message_previews_enabled !== false,
+          body
+        );
         await client.query(
           "UPDATE notifications SET body = $2 WHERE message_id = $1",
-          [messageId, body]
+          [messageId, notificationBody]
         );
         await client.query(
           `UPDATE notification_outbox
@@ -121,7 +135,7 @@ export const messagesRepository = {
               SELECT id FROM notifications WHERE message_id = $1
             )
               AND status = 'pending'`,
-          [messageId, body]
+          [messageId, notificationBody]
         );
       }
 
@@ -287,9 +301,10 @@ export const messagesRepository = {
         };
 
         const title = senderUsername ? `${senderUsername}` : "New message";
-        const notificationBody = preference.message_previews_enabled
-          ? body.slice(0, 240)
-          : "You have received a new message.";
+        const notificationBody = notificationBodyForPreference(
+          preference.message_previews_enabled,
+          body
+        );
 
         const notificationResult = await client.query(
           `INSERT INTO notifications

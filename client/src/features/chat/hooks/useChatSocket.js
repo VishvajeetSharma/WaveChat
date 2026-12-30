@@ -13,6 +13,35 @@ function refreshNotificationUi() {
   window.dispatchEvent(new Event("wavechat:notifications-refresh"));
 }
 
+function mergeConversation(current, fetched, hiddenIds) {
+  const currentById = new Map(current.map((m) => [m.id, m]));
+  const visibleFetched = fetched.filter((m) => !hiddenIds.has(m.id));
+  const fetchedIds = new Set(visibleFetched.map((m) => m.id));
+
+  const merged = visibleFetched.map((m) => {
+    const live = currentById.get(m.id);
+    return live
+      ? {
+          ...m,
+          body: m.deleted_for_everyone_at
+            ? m.body
+            : live.edited_at
+              ? live.body
+              : m.body,
+          edited_at: m.deleted_for_everyone_at ? null : live.edited_at || m.edited_at,
+          deleted_for_everyone_at:
+            m.deleted_for_everyone_at || live.deleted_for_everyone_at || null,
+          clientId: live.clientId,
+          delivered_at: m.delivered_at || live.delivered_at || null,
+          read_at: m.read_at || live.read_at || null,
+        }
+      : m;
+  });
+
+  const extras = current.filter((m) => !fetchedIds.has(m.id));
+  return [...merged, ...extras];
+}
+
 /**
  * Insert or update a message. Matches by server id, or by clientId so the
  * optimistic bubble is replaced in place (no duplicate, no remount).
@@ -135,6 +164,23 @@ export function useChatSocket(currentUserId) {
     loadContacts();
   }, [loadContacts]);
 
+  const loadConversation = useCallback(
+    async (userId, shouldCancel = () => false) => {
+      const fetched = await chatApi.getConversation(userId);
+      if (shouldCancel()) return;
+      setMessagesByUser((prev) => ({
+        ...prev,
+        [userId]: mergeConversation(
+          prev[userId] || [],
+          fetched,
+          hiddenMessageIds.current
+        ),
+      }));
+      clearUnread(userId);
+    },
+    [clearUnread]
+  );
+
   const hideMessageInConversation = useCallback((otherId, messageId, wasUnread = false) => {
     const alreadyHidden = hiddenMessageIds.current.has(messageId);
     hiddenMessageIds.current.add(messageId);
@@ -179,43 +225,9 @@ export function useChatSocket(currentUserId) {
     if (!activeId) return;
     let cancelled = false;
 
-    chatApi.getConversation(activeId).then((fetched) => {
-      if (cancelled) return;
-
-      setMessagesByUser((prev) => {
-        const current = prev[activeId] || [];
-        const currentById = new Map(current.map((m) => [m.id, m]));
-        const visibleFetched = fetched.filter((m) => !hiddenMessageIds.current.has(m.id));
-        const fetchedIds = new Set(visibleFetched.map((m) => m.id));
-
-        // Server copy is the base; keep any receipt/clientId we already learned live.
-        const merged = visibleFetched.map((m) => {
-          const live = currentById.get(m.id);
-          return live
-            ? {
-                ...m,
-                body: m.deleted_for_everyone_at
-                  ? m.body
-                  : live.edited_at
-                    ? live.body
-                    : m.body,
-                edited_at: m.deleted_for_everyone_at ? null : live.edited_at || m.edited_at,
-                deleted_for_everyone_at:
-                  m.deleted_for_everyone_at || live.deleted_for_everyone_at || null,
-                clientId: live.clientId,
-                delivered_at: m.delivered_at || live.delivered_at || null,
-                read_at: m.read_at || live.read_at || null,
-              }
-            : m;
-        });
-
-        // Keep unsent (optimistic/failed) and brand-new messages the fetch didn't include.
-        const extras = current.filter((m) => !fetchedIds.has(m.id));
-        return { ...prev, [activeId]: [...merged, ...extras] };
-      });
-
-      clearUnread(activeId);
-    });
+    loadConversation(activeId, () => cancelled).catch((error) =>
+      console.error("Could not load conversation:", error)
+    );
 
     // Opening the chat = seen (only if the tab is actually in front of the user).
     if (tabIsVisible()) getSocket()?.emit("message:read", { senderId: activeId });
@@ -223,7 +235,7 @@ export function useChatSocket(currentUserId) {
     return () => {
       cancelled = true;
     };
-  }, [activeId, clearUnread]);
+  }, [activeId, loadConversation]);
 
   /* ---------- live socket events ---------- */
 
@@ -355,6 +367,16 @@ export function useChatSocket(currentUserId) {
 
     const handleConnect = () => {
       socket.emit("presence:get");
+      loadContacts().catch((error) =>
+        console.error("Could not reload contacts after reconnecting:", error)
+      );
+      const id = activeIdRef.current;
+      if (id) {
+        loadConversation(id).catch((error) =>
+          console.error("Could not reload conversation after reconnecting:", error)
+        );
+        socket.emit("message:read", { senderId: id });
+      }
     };
 
     socket.on("message:new", handleNewMessage);
@@ -388,6 +410,8 @@ export function useChatSocket(currentUserId) {
     applyToContacts,
     patchConversation,
     hideMessageInConversation,
+    loadContacts,
+    loadConversation,
   ]);
 
   /* ---------- coming back to the tab = seen ---------- */

@@ -48,7 +48,20 @@ export function registerChatHandlers(io, socket) {
     socket.emit("presence:snapshot", { userIds: getOnlineUserIds() });
   });
 
-  socket.on("message:send", async ({ receiverId, body, clientId } = {}, ack) => {
+  socket.on("message:send", async (payload, ack) => {
+    const validPayload =
+      payload &&
+      typeof payload === "object" &&
+      !Array.isArray(payload) &&
+      Number.isInteger(payload.receiverId) &&
+      typeof payload.body === "string" &&
+      (payload.clientId === undefined || typeof payload.clientId === "string");
+    if (!validPayload) {
+      if (typeof ack === "function") ack({ error: "Invalid message payload" });
+      return;
+    }
+
+    const { receiverId, body, clientId } = payload;
     try {
       let message = await messagesService.sendMessage({
         senderId: userId,
@@ -70,25 +83,44 @@ export function registerChatHandlers(io, socket) {
           : message;
 
       io.to(`user:${receiverId}`).to(`user:${userId}`).emit("message:new", payload);
-      ack?.({ message: payload });
+      if (typeof ack === "function") ack({ message: payload });
     } catch (err) {
       // AppError messages are safe to surface to the client; anything else is not.
-      ack?.({ error: err.isOperational ? err.message : "Could not send message" });
+      if (typeof ack === "function") {
+        ack({ error: err.isOperational ? err.message : "Could not send message" });
+      }
       if (!err.isOperational) logger.error("message:send error:", err);
     }
   });
 
-  socket.on("message:typing", ({ receiverId, isTyping } = {}) => {
-    if (!Number.isInteger(receiverId)) return;
+  socket.on("message:typing", (payload) => {
+    if (
+      !payload ||
+      typeof payload !== "object" ||
+      Array.isArray(payload) ||
+      !Number.isInteger(payload.receiverId) ||
+      typeof payload.isTyping !== "boolean"
+    ) {
+      return;
+    }
+    const { receiverId, isTyping } = payload;
     io.to(`user:${receiverId}`).emit("message:typing", {
       userId,
       username,
-      isTyping: !!isTyping,
+      isTyping,
     });
   });
 
-  socket.on("message:read", async ({ senderId } = {}) => {
-    if (!Number.isInteger(senderId)) return;
+  socket.on("message:read", async (payload) => {
+    if (
+      !payload ||
+      typeof payload !== "object" ||
+      Array.isArray(payload) ||
+      !Number.isInteger(payload.senderId)
+    ) {
+      return;
+    }
+    const { senderId } = payload;
     try {
       const rows = await messagesService.markConversationRead({
         senderId,

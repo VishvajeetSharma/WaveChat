@@ -18,7 +18,7 @@ export function AuthProvider({ children }) {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    if (token) connectSocket(token);
+    if (token) connectSocket();
     else disconnectSocket();
   }, [token]);
 
