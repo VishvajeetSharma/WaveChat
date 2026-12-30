@@ -3,7 +3,9 @@ import pool from "../../config/db.js";
 export const usersRepository = {
   async findByUsername(username) {
     const { rows } = await pool.query(
-      "SELECT id, username, password_hash, created_at FROM users WHERE username = $1",
+      `SELECT id, username, password_hash, created_at
+         FROM users
+        WHERE lower(username) = lower($1)`,
       [username]
     );
     return rows[0] || null;

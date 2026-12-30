@@ -1,5 +1,6 @@
 import pool from "../../config/db.js";
 import logger from "../../utils/logger.js";
+import { AppError } from "../../errors/AppError.js";
 
 const MESSAGE_COLUMNS =
   "id, sender_id, receiver_id, body, delivered_at, read_at, created_at, edited_at, deleted_for_everyone_at";
@@ -259,7 +260,13 @@ export const messagesRepository = {
     }
   },
 
-  async createWithNotification({ senderId, senderUsername, receiverId, body }) {
+  async createWithNotification({
+    senderId,
+    senderUsername,
+    receiverId,
+    body,
+    clientId,
+  }) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -276,12 +283,32 @@ export const messagesRepository = {
       }
 
       const messageResult = await client.query(
-        `INSERT INTO messages (sender_id, receiver_id, body)
-         VALUES ($1, $2, $3)
+        `INSERT INTO messages (sender_id, receiver_id, body, client_id)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (sender_id, client_id) WHERE client_id IS NOT NULL
+         DO NOTHING
          RETURNING ${MESSAGE_COLUMNS}`,
-        [senderId, receiverId, body]
+        [senderId, receiverId, body, clientId]
       );
-      const message = messageResult.rows[0];
+      let message = messageResult.rows[0] || null;
+      if (!message && clientId) {
+        const existingResult = await client.query(
+          `SELECT ${MESSAGE_COLUMNS}
+             FROM messages
+            WHERE sender_id = $1 AND client_id = $2`,
+          [senderId, clientId]
+        );
+        message = existingResult.rows[0] || null;
+        if (
+          !message ||
+          message.receiver_id !== receiverId ||
+          message.body !== body
+        ) {
+          throw AppError.conflict("Client id was already used for a different message");
+        }
+        await client.query("COMMIT");
+        return message;
+      }
 
       await client.query("SAVEPOINT notification_savepoint");
       try {

@@ -1,0 +1,23 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mergeConversation, upsertMessage } from "./chatHelpers.js";
+
+test("upsert replaces optimistic message with server message", () => {
+  const result = upsertMessage(
+    [{ id: "tmp-1", clientId: "client-1", body: "hello", pending: true }],
+    { id: 10, clientId: "client-1", body: "hello", pending: false }
+  );
+  assert.equal(result.length, 1);
+  assert.equal(result[0].id, 10);
+  assert.equal(result[0].pending, false);
+});
+
+test("merge conversation keeps live extras and hidden messages out", () => {
+  const result = mergeConversation(
+    [{ id: 2, body: "live" }],
+    [{ id: 1, body: "old" }, { id: 2, body: "server" }, { id: 3, body: "hidden" }],
+    new Set([3])
+  );
+  assert.deepEqual(result.map((message) => message.id), [1, 2]);
+  assert.equal(result[1].body, "server");
+});

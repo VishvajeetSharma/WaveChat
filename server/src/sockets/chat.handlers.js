@@ -2,6 +2,7 @@ import messagesService from "../modules/messages/messages.service.js";
 import usersRepository from "../modules/users/users.repository.js";
 import logger from "../utils/logger.js";
 import { markOnline, markOffline, isOnline, getOnlineUserIds } from "./presence.js";
+import config from "../config/env.js";
 
 /**
  * Message receipt events (WhatsApp-style ticks)
@@ -12,6 +13,27 @@ import { markOnline, markOffline, isOnline, getOnlineUserIds } from "./presence.
  *                        picked up messages that were waiting for them.
  *   message:read      -> { by, ids, readAt }        receiver opened the chat.
  */
+
+export function createSendRateLimiter({ windowMs, max }) {
+  const entries = new Map();
+  return {
+    allow(userId) {
+      const now = Date.now();
+      const entry = entries.get(userId);
+      if (!entry || now - entry.startedAt >= windowMs) {
+        entries.set(userId, { startedAt: now, count: 1 });
+        return true;
+      }
+      entry.count += 1;
+      return entry.count <= max;
+    },
+  };
+}
+
+const sendRateLimiter = createSendRateLimiter({
+  windowMs: config.rateLimit.messageSendWindowMs,
+  max: config.rateLimit.messageSendMax,
+});
 
 /** Tell every sender that their pending messages to `userId` were delivered. */
 async function flushPendingDeliveries(io, userId) {
@@ -62,12 +84,19 @@ export function registerChatHandlers(io, socket) {
     }
 
     const { receiverId, body, clientId } = payload;
+    if (!sendRateLimiter.allow(userId)) {
+      if (typeof ack === "function") {
+        ack({ error: "Too many messages. Please try again later." });
+      }
+      return;
+    }
     try {
       let message = await messagesService.sendMessage({
         senderId: userId,
         senderUsername: username,
         receiverId,
         body,
+        clientId,
       });
 
       // Receiver has a live connection -> it is delivered the moment it is sent.

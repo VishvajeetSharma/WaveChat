@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import "./setup-env.js";
 import messagesService from "../src/modules/messages/messages.service.js";
-import { registerChatHandlers } from "../src/sockets/chat.handlers.js";
+import {
+  createSendRateLimiter,
+  registerChatHandlers,
+} from "../src/sockets/chat.handlers.js";
 
 function createHarness() {
   const handlers = {};
@@ -52,6 +56,14 @@ test("non-function send acknowledgement does not crash", async () => {
     receiver_id: 20,
     body: "hello",
     created_at: new Date().toISOString(),
+  });
+
+  test("send limiter allows configured sends then rejects", () => {
+    const limiter = createSendRateLimiter({ windowMs: 60_000, max: 2 });
+    assert.equal(limiter.allow(10), true);
+    assert.equal(limiter.allow(10), true);
+    assert.equal(limiter.allow(10), false);
+    assert.equal(limiter.allow(11), true);
   });
   const { handlers, socket, io } = createHarness();
 

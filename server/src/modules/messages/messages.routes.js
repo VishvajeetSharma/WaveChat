@@ -1,4 +1,5 @@
 import { Router } from "express";
+import rateLimit from "express-rate-limit";
 import authenticate from "../../middlewares/authenticate.js";
 import validate from "../../middlewares/validate.js";
 import asyncHandler from "../../errors/asyncHandler.js";
@@ -8,8 +9,17 @@ import {
   messageIdSchema,
   updateMessageSchema,
 } from "../../validators/message.validator.js";
+import config from "../../config/env.js";
 
 const router = Router();
+export const messageEditLimiter = rateLimit({
+  windowMs: config.rateLimit.messageEditWindowMs,
+  max: config.rateLimit.messageEditMax,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => String(req.user.id),
+  message: { error: "Too many edits. Please try again later." },
+});
 
 router.use(authenticate);
 
@@ -20,6 +30,7 @@ router.get(
 );
 router.patch(
   "/:id",
+  messageEditLimiter,
   validate(updateMessageSchema),
   asyncHandler(messagesController.updateMessage)
 );

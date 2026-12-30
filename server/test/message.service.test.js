@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import "./setup-env.js";
 import messagesRepository from "../src/modules/messages/messages.repository.js";
 import messagesService, {
   isWithinMessageActionWindow,
@@ -21,6 +22,27 @@ test("expired messages cannot be edited or deleted for everyone", async () => {
   messagesRepository.findOwnedMessage = async () => ({
     created_at: new Date(Date.now() - MESSAGE_ACTION_WINDOW_MS - 1),
     deleted_for_everyone_at: null,
+  });
+
+  test("send passes client id to repository", async () => {
+    const originalCreateWithNotification = messagesRepository.createWithNotification;
+    let received;
+    messagesRepository.createWithNotification = async (values) => {
+      received = values;
+      return { id: 1 };
+    };
+    try {
+      await messagesService.sendMessage({
+        senderId: 1,
+        senderUsername: "alice",
+        receiverId: 2,
+        body: "hello",
+        clientId: "client-1",
+      });
+      assert.equal(received.clientId, "client-1");
+    } finally {
+      messagesRepository.createWithNotification = originalCreateWithNotification;
+    }
   });
   messagesRepository.updateMessage = async () => {
     assert.fail("expired edit must be rejected before persistence");

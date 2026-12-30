@@ -27,7 +27,15 @@ export const authService = {
     }
 
     const passwordHash = await hashPassword(password);
-    const user = await usersRepository.create({ username, passwordHash });
+    let user;
+    try {
+      user = await usersRepository.create({ username, passwordHash });
+    } catch (error) {
+      if (error.code === "23505") {
+        throw AppError.conflict("That username is already taken");
+      }
+      throw error;
+    }
     const tokens = await issueTokens(user);
 
     return { ...tokens, user: { id: user.id, username: user.username } };

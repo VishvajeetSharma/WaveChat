@@ -35,7 +35,7 @@ export const messagesService = {
     return messages;
   },
 
-  async sendMessage({ senderId, senderUsername, receiverId, body }) {
+  async sendMessage({ senderId, senderUsername, receiverId, body, clientId }) {
     const trimmed = (body || "").trim();
 
     if (!trimmed) {
@@ -50,19 +50,20 @@ export const messagesService = {
     if (receiverId === senderId) {
       throw AppError.badRequest("Cannot message yourself");
     }
-
-    try {
-      return await messagesRepository.createWithNotification({
-        senderId,
-        senderUsername,
-        receiverId,
-        body: trimmed,
-      });
-    } catch (error) {
-      // Keep notification persistence coupled to the message transaction.
-      // No notification failures occur outside the database transaction here.
-      throw error;
+    if (
+      clientId !== undefined &&
+      (typeof clientId !== "string" || clientId.length > 64)
+    ) {
+      throw AppError.badRequest("Invalid client id");
     }
+
+    return messagesRepository.createWithNotification({
+      senderId,
+      senderUsername,
+      receiverId,
+      body: trimmed,
+      clientId: clientId || null,
+    });
   },
 
   async updateMessage({ messageId, senderId, body }) {

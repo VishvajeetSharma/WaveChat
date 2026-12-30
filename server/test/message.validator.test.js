@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import "./setup-env.js";
 import {
   messageIdSchema,
   updateMessageSchema,

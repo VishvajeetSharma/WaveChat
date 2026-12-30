@@ -10,6 +10,14 @@ function required(name, value) {
 const nodeEnv = process.env.NODE_ENV || "development";
 const jwtSecret = required("JWT_SECRET", process.env.JWT_SECRET);
 
+export function parseTrustProxy(value) {
+  if (value === undefined || value === "") return false;
+  if (value === "true") return true;
+  if (value === "false") return false;
+  if (/^\d+$/.test(value)) return Number(value);
+  return value;
+}
+
 export const config = {
   nodeEnv,
   isProduction: nodeEnv === "production",
@@ -35,10 +43,17 @@ export const config = {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean),
+  trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
 
   rateLimit: {
     authWindowMs: Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
     authMax: Number(process.env.AUTH_RATE_LIMIT_MAX) || 20,
+    messageSendWindowMs:
+      Number(process.env.MESSAGE_SEND_RATE_LIMIT_WINDOW_MS) || 60 * 1000,
+    messageSendMax: Number(process.env.MESSAGE_SEND_RATE_LIMIT_MAX) || 30,
+    messageEditWindowMs:
+      Number(process.env.MESSAGE_EDIT_RATE_LIMIT_WINDOW_MS) || 60 * 1000,
+    messageEditMax: Number(process.env.MESSAGE_EDIT_RATE_LIMIT_MAX) || 20,
   },
 
   vapid: {
