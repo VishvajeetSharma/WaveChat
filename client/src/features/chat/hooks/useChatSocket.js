@@ -29,12 +29,16 @@ export function useChatSocket(currentUserId) {
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [hasMoreMessages, setHasMoreMessages] = useState(true);
   const [contactsError, setContactsError] = useState("");
+  const [hasMoreContacts, setHasMoreContacts] = useState(true);
+  const [loadingMoreContacts, setLoadingMoreContacts] = useState(false);
   const [messagesError, setMessagesError] = useState("");
 
   const activeIdRef = useRef(activeId);
   activeIdRef.current = activeId;
   const messagesRef = useRef(messagesByUser);
   messagesRef.current = messagesByUser;
+  const contactsRef = useRef(contacts);
+  contactsRef.current = contacts;
   const hiddenMessageIds = useRef(new Set());
   const typingTimeoutRef = useRef(null);
 
@@ -104,10 +108,17 @@ export function useChatSocket(currentUserId) {
 
   /* ---------- contacts ---------- */
 
-  const loadContacts = useCallback(async () => {
+  const loadContacts = useCallback(async ({ append = false } = {}) => {
     try {
-      const users = await chatApi.getContacts();
-      setContacts(users);
+      const current = append ? contactsRef.current : [];
+      const cursor = current[current.length - 1];
+      const users = await chatApi.getContacts({
+        before: append ? cursor?.last_message_at : undefined,
+        beforeId: append ? cursor?.last_message_id : undefined,
+        limit: 50,
+      });
+      setContacts((prev) => append ? [...prev, ...users] : users);
+      setHasMoreContacts(users.length >= 50);
       setContactsError("");
     } catch (error) {
       setContactsError(error.message || "Could not load contacts");
@@ -120,6 +131,16 @@ export function useChatSocket(currentUserId) {
   useEffect(() => {
     loadContacts().catch(() => {});
   }, [loadContacts]);
+
+  const loadMoreContacts = useCallback(async () => {
+    if (loadingMoreContacts || !hasMoreContacts) return;
+    setLoadingMoreContacts(true);
+    try {
+      await loadContacts({ append: true });
+    } finally {
+      setLoadingMoreContacts(false);
+    }
+  }, [hasMoreContacts, loadContacts, loadingMoreContacts]);
 
   const loadConversation = useCallback(
     async (userId, shouldCancel = () => false) => {
@@ -593,6 +614,9 @@ export function useChatSocket(currentUserId) {
     messagesError,
     retryContacts,
     retryMessages,
+    loadMoreContacts,
+    loadingMoreContacts,
+    hasMoreContacts,
     updateMessage,
     deleteMessageForMe,
     deleteMessageForEveryone,

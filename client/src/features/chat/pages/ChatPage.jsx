@@ -35,6 +35,9 @@ export default function ChatPage() {
     messagesError,
     retryContacts,
     retryMessages,
+    loadMoreContacts,
+    loadingMoreContacts,
+    hasMoreContacts,
   } = useChatSocket(user.id);
 
   const activeContact = contacts.find((c) => c.id === activeId) || null;
@@ -70,6 +73,9 @@ export default function ChatPage() {
             activeId={activeId}
             onSelect={selectChat}
             onlineIds={onlineIds}
+            onLoadMore={loadMoreContacts}
+            loadingMore={loadingMoreContacts}
+            hasMore={hasMoreContacts}
           />
         )}
         {contactsError && (

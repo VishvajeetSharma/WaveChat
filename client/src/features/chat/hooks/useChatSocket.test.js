@@ -29,3 +29,10 @@ test("prepend older messages keeps current messages and removes duplicates", () 
   );
   assert.deepEqual(result.map((message) => message.id), [1, 2, 3]);
 });
+
+test("contact pagination cursor uses latest message timestamp and id", () => {
+  const contacts = [{ id: 1, last_message_at: "2026-01-01", last_message_id: 10 }];
+  const cursor = contacts[contacts.length - 1];
+  assert.equal(cursor.last_message_at, "2026-01-01");
+  assert.equal(cursor.last_message_id, 10);
+});

@@ -18,3 +18,24 @@ test("username lookup is case-insensitive", async () => {
     pool.query = originalQuery;
   }
 });
+
+test("sidebar query only selects existing conversations and paginates", async () => {
+  const originalQuery = pool.query;
+  pool.query = async (sql, params) => {
+    assert.match(sql, /AND lm\.id IS NOT NULL/);
+    assert.match(sql, /ORDER BY lm\.created_at DESC, lm\.id DESC/);
+    assert.match(sql, /LIMIT \$2/);
+    assert.deepEqual(params, [42, 50, "2026-01-01T00:00:00Z", 123]);
+    return { rows: [] };
+  };
+  try {
+    await usersRepository.listForSidebar({
+      excludeId: 42,
+      limit: 50,
+      before: "2026-01-01T00:00:00Z",
+      beforeId: 123,
+    });
+  } finally {
+    pool.query = originalQuery;
+  }
+});

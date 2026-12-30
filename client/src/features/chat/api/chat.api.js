@@ -1,8 +1,10 @@
 import apiClient from "../../../lib/apiClient.js";
 
 export const chatApi = {
-  getContacts() {
-    return apiClient.get("/users").then((r) => r.data.users);
+  getContacts({ before, beforeId, limit = 50 } = {}) {
+    return apiClient
+      .get("/users", { params: { before, beforeId, limit } })
+      .then((r) => r.data.users);
   },
   getConversation(userId, { before, limit = 50 } = {}) {
     return apiClient

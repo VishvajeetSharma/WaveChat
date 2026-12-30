@@ -12,13 +12,14 @@ export function notificationBodyForPreference(messagePreviewsEnabled, body) {
 export const messagesRepository = {
   async findConversation({ userAId, userBId, viewerId, before, limit }) {
     const params = [userAId, userBId, viewerId];
-    // The pair condition is wrapped in its own parentheses so the optional
-    // `created_at < before` filter applies to BOTH directions of the chat.
+    const pairLow = Math.min(userAId, userBId);
+    const pairHigh = Math.max(userAId, userBId);
+    params.splice(0, params.length, pairLow, pairHigh, viewerId);
     let query = `
       SELECT ${MESSAGE_COLUMNS}
       FROM messages
-      WHERE ((sender_id = $1 AND receiver_id = $2)
-          OR (sender_id = $2 AND receiver_id = $1))
+      WHERE LEAST(sender_id, receiver_id) = $1
+        AND GREATEST(sender_id, receiver_id) = $2
         AND NOT EXISTS (
           SELECT 1
           FROM message_deletions

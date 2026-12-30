@@ -38,7 +38,16 @@ export const usersRepository = {
    * message with the current user and an unread count — everything the
    * sidebar contact list needs in one query.
    */
-  async listForSidebar(excludeId) {
+  async listForSidebar({ excludeId, limit, before, beforeId }) {
+    const params = [excludeId, limit];
+    let cursor = "";
+    if (before && beforeId) {
+      params.push(before, beforeId);
+      cursor = `AND (lm.created_at, lm.id) < ($3, $4)`;
+    } else if (before) {
+      params.push(before);
+      cursor = `AND lm.created_at < $3`;
+    }
     const { rows } = await pool.query(
       `SELECT
          u.id,
@@ -79,8 +88,11 @@ export const usersRepository = {
            )
        ) unread ON true
        WHERE u.id != $1
-       ORDER BY lm.created_at DESC NULLS LAST, u.username ASC`,
-      [excludeId]
+         AND lm.id IS NOT NULL
+         ${cursor}
+       ORDER BY lm.created_at DESC, lm.id DESC
+       LIMIT $2`,
+      params
     );
     return rows;
   },

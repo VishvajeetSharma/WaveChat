@@ -2,7 +2,15 @@ import { formatContactTimestamp } from "../../../shared/utils/date.js";
 import Avatar from "../../../shared/components/Avatar.jsx";
 import MessageStatus, { getMessageStatus } from "./MessageStatus.jsx";
 
-export default function ContactList({ contacts, activeId, onSelect, onlineIds }) {
+export default function ContactList({
+  contacts,
+  activeId,
+  onSelect,
+  onlineIds,
+  onLoadMore,
+  loadingMore,
+  hasMore,
+}) {
   if (contacts.length === 0) {
     return (
       <div className="empty-contacts">
@@ -60,6 +68,16 @@ export default function ContactList({ contacts, activeId, onSelect, onlineIds })
           </div>
         );
       })}
+      {hasMore && (
+        <button
+          type="button"
+          className="load-older-btn"
+          onClick={onLoadMore}
+          disabled={loadingMore}
+        >
+          {loadingMore ? "Loading…" : "Load more chats"}
+        </button>
+      )}
     </div>
   );
 }
