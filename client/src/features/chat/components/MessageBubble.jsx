@@ -4,6 +4,7 @@ import MessageStatus, { getMessageStatus } from "./MessageStatus.jsx";
 
 const MESSAGE_ACTION_WINDOW_MS = 6 * 60 * 60 * 1000;
 const DELETED_MESSAGE_LABEL = "This message was deleted.";
+const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
 function formatExactTime(value) {
   if (!value) return null;
@@ -16,6 +17,7 @@ function formatExactTime(value) {
 function MenuIcon({ name }) {
   const paths = {
     info: <><circle cx="8" cy="8" r="6.25" /><path d="M8 7.2v4M8 4.8h.01" /></>,
+    reply: <><path d="M6 5 2.5 8.5 6 12" /><path d="M3 8.5h7a3.5 3.5 0 0 1 3.5 3.5v.5" /></>,
     edit: <><path d="m10.8 3.2 2 2L6 12l-2.5.5L4 10z" /><path d="M9.8 4.2 11.8 6.2" /></>,
     delete: <><path d="M3.5 5h9M6 5V3.5h4V5m1.5 0-.5 8H5l-.5-8M7 7.5v3M9 7.5v3" /></>,
   };
@@ -41,6 +43,7 @@ export default function MessageBubble({
   message,
   mine,
   startsGroup,
+  replyToMessage,
   onRetry,
   onEdit,
   onDeleteForMe,
@@ -135,13 +138,11 @@ export default function MessageBubble({
     }
   };
 
-  const react = async () => {
-    const emoji = window.prompt("Emoji reaction", "👍");
-    if (!emoji) return;
+  const react = async (emoji) => {
+    setMenuOpen(false);
     const reactions = await onReact?.(message.id, emoji);
     const count = reactions?.find((item) => item.emoji === emoji)?.count || 0;
-    setReaction({ emoji, count });
-    setMenuOpen(false);
+    setReaction(count > 0 ? { emoji, count } : null);
   };
 
   return (
@@ -152,6 +153,15 @@ export default function MessageBubble({
         ref={bubbleRef}
         className={`bubble${startsGroup ? " has-tail" : ""}${menuOpen ? " menu-open" : ""}`}
       >
+        {replyToMessage && !message.deleted_for_everyone_at && (
+          <div className="bubble-reply">
+            <span className="bubble-reply-body">
+              {replyToMessage.deleted_for_everyone_at
+                ? DELETED_MESSAGE_LABEL
+                : replyToMessage.body}
+            </span>
+          </div>
+        )}
         {editing ? (
           <div className="message-edit">
             <textarea
@@ -209,30 +219,37 @@ export default function MessageBubble({
               <path d="m3.5 6 4.5 4 4.5-4" />
             </svg>
           </button>
-          {persisted && menuOpen && (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onReply?.(message);
-                  setMenuOpen(false);
-                }}
-              >
-                <span>Reply</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={react}
-              >
-                <span>React</span>
-              </button>
-            </>
-          )}
           {menuOpen && (
             <div className="message-menu" role="menu">
+              {persisted && !message.deleted_for_everyone_at && (
+                <div className="message-menu-reactions" aria-label="Quick reactions">
+                  {QUICK_REACTIONS.map((emoji) => (
+                    <button
+                      key={emoji}
+                      type="button"
+                      className="reaction-pill-btn"
+                      onClick={() => react(emoji)}
+                      aria-label={`React with ${emoji}`}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="message-menu-heading">Message options</div>
+              {persisted && !message.deleted_for_everyone_at && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    onReply?.(message);
+                    setMenuOpen(false);
+                  }}
+                >
+                  <MenuIcon name="reply" />
+                  <span>Reply</span>
+                </button>
+              )}
               <button
                 type="button"
                 role="menuitem"
