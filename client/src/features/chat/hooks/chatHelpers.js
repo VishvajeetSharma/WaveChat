@@ -50,3 +50,11 @@ export function upsertMessage(list, message) {
   });
   return next;
 }
+
+export function prependOlder(current, older) {
+  const ids = new Set(current.map((message) => message.id));
+  return [
+    ...older.filter((message) => !ids.has(message.id)),
+    ...current,
+  ];
+}

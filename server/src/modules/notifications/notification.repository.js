@@ -26,12 +26,16 @@ export const notificationRepository = {
     return rowCount > 0;
   },
 
-  async findSubscriptions(userId) {
+  async findSubscriptions(userId, notificationId) {
     const { rows } = await pool.query(
       `SELECT id, endpoint, p256dh, auth
-       FROM push_subscriptions
-       WHERE user_id = $1`,
-      [userId]
+       FROM push_subscriptions s
+       WHERE s.user_id = $1
+         AND NOT EXISTS (
+           SELECT 1 FROM notification_deliveries d
+           WHERE d.notification_id = $2 AND d.subscription_id = s.id
+         )`,
+      [userId, notificationId]
     );
     return rows;
   },
@@ -44,6 +48,15 @@ export const notificationRepository = {
     await pool.query(
       "UPDATE push_subscriptions SET last_used_at = now(), updated_at = now() WHERE id = $1",
       [subscriptionId]
+    );
+  },
+
+  async markDelivered({ notificationId, subscriptionId }) {
+    await pool.query(
+      `INSERT INTO notification_deliveries (notification_id, subscription_id)
+       VALUES ($1, $2)
+       ON CONFLICT DO NOTHING`,
+      [notificationId, subscriptionId]
     );
   },
 

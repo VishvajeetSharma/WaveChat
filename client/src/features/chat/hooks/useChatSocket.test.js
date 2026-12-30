@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mergeConversation, upsertMessage } from "./chatHelpers.js";
+import { mergeConversation, prependOlder, upsertMessage } from "./chatHelpers.js";
 
 test("upsert replaces optimistic message with server message", () => {
   const result = upsertMessage(
@@ -20,4 +20,12 @@ test("merge conversation keeps live extras and hidden messages out", () => {
   );
   assert.deepEqual(result.map((message) => message.id), [1, 2]);
   assert.equal(result[1].body, "server");
+});
+
+test("prepend older messages keeps current messages and removes duplicates", () => {
+  const result = prependOlder(
+    [{ id: 3, body: "new" }],
+    [{ id: 1, body: "old" }, { id: 2, body: "older" }, { id: 3, body: "dup" }]
+  );
+  assert.deepEqual(result.map((message) => message.id), [1, 2, 3]);
 });

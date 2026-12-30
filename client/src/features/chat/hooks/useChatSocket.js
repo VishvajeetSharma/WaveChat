@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getSocket } from "../../../lib/socketClient.js";
 import { extractApiError } from "../../../lib/apiClient.js";
 import chatApi from "../api/chat.api.js";
-import { mergeConversation, upsertMessage } from "./chatHelpers.js";
+import { mergeConversation, prependOlder, upsertMessage } from "./chatHelpers.js";
 
 const tabIsVisible = () => document.visibilityState === "visible";
 
@@ -26,12 +26,17 @@ export function useChatSocket(currentUserId) {
   const [onlineIds, setOnlineIds] = useState(new Set());
   const [typingFrom, setTypingFrom] = useState(null);
   const [loadingContacts, setLoadingContacts] = useState(true);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [hasMoreMessages, setHasMoreMessages] = useState(true);
+  const [contactsError, setContactsError] = useState("");
+  const [messagesError, setMessagesError] = useState("");
 
   const activeIdRef = useRef(activeId);
   activeIdRef.current = activeId;
   const messagesRef = useRef(messagesByUser);
   messagesRef.current = messagesByUser;
   const hiddenMessageIds = useRef(new Set());
+  const typingTimeoutRef = useRef(null);
 
   useEffect(() => {
     if (!("BroadcastChannel" in window)) return;
@@ -103,31 +108,73 @@ export function useChatSocket(currentUserId) {
     try {
       const users = await chatApi.getContacts();
       setContacts(users);
+      setContactsError("");
+    } catch (error) {
+      setContactsError(error.message || "Could not load contacts");
+      throw error;
     } finally {
       setLoadingContacts(false);
     }
   }, []);
 
   useEffect(() => {
-    loadContacts();
+    loadContacts().catch(() => {});
   }, [loadContacts]);
 
   const loadConversation = useCallback(
     async (userId, shouldCancel = () => false) => {
-      const fetched = await chatApi.getConversation(userId);
-      if (shouldCancel()) return;
-      setMessagesByUser((prev) => ({
-        ...prev,
-        [userId]: mergeConversation(
-          prev[userId] || [],
-          fetched,
-          hiddenMessageIds.current
-        ),
-      }));
-      clearUnread(userId);
+      try {
+        const fetched = await chatApi.getConversation(userId);
+        if (shouldCancel()) return;
+        setMessagesByUser((prev) => ({
+          ...prev,
+          [userId]: mergeConversation(
+            prev[userId] || [],
+            fetched,
+            hiddenMessageIds.current
+          ),
+        }));
+        clearUnread(userId);
+        setMessagesError("");
+        setHasMoreMessages(fetched.length >= 50);
+      } catch (error) {
+        setMessagesError(error.message || "Could not load messages");
+        throw error;
+      }
     },
     [clearUnread]
   );
+
+  const retryContacts = useCallback(() => loadContacts(), [loadContacts]);
+
+  const retryMessages = useCallback(() => {
+    const id = activeIdRef.current;
+    if (!id) return Promise.resolve();
+    return loadConversation(id);
+  }, [loadConversation]);
+
+  const loadOlder = useCallback(async () => {
+    const userId = activeIdRef.current;
+    const current = messagesRef.current[userId] || [];
+    if (!userId || loadingOlder || !hasMoreMessages || current.length === 0) return;
+    setLoadingOlder(true);
+    try {
+      const fetched = await chatApi.getConversation(userId, {
+        before: current[0].created_at,
+        limit: 50,
+      });
+      setMessagesByUser((prev) => ({
+        ...prev,
+        [userId]: prependOlder(prev[userId] || [], fetched),
+      }));
+      setHasMoreMessages(fetched.length >= 50);
+    } catch (error) {
+      setMessagesError(error.message || "Could not load older messages");
+      throw error;
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [hasMoreMessages, loadingOlder]);
 
   const hideMessageInConversation = useCallback((otherId, messageId, wasUnread = false) => {
     const alreadyHidden = hiddenMessageIds.current.has(messageId);
@@ -200,6 +247,7 @@ export function useChatSocket(currentUserId) {
 
       const viewing = activeIdRef.current === otherId && tabIsVisible();
       applyToContacts(otherId, message, { countUnread: !mine && !viewing });
+      if (!mine && viewing) clearUnread(otherId);
 
       // Incoming message while the chat is open and visible -> seen right away.
       if (!mine && viewing) socket.emit("message:read", { senderId: otherId });
@@ -267,7 +315,11 @@ export function useChatSocket(currentUserId) {
 
     const handleTyping = ({ userId, isTyping }) => {
       if (activeIdRef.current !== userId) return;
+      clearTimeout(typingTimeoutRef.current);
       setTypingFrom(isTyping ? userId : null);
+      if (isTyping) {
+        typingTimeoutRef.current = setTimeout(() => setTypingFrom(null), 1500);
+      }
     };
 
     const handleMessageUpdated = (message) => {
@@ -327,6 +379,11 @@ export function useChatSocket(currentUserId) {
       }
     };
 
+    const handleDisconnect = () => {
+      clearTimeout(typingTimeoutRef.current);
+      setTypingFrom(null);
+    };
+
     socket.on("message:new", handleNewMessage);
     socket.on("message:delivered", handleDelivered);
     socket.on("message:read", handleRead);
@@ -337,6 +394,7 @@ export function useChatSocket(currentUserId) {
     socket.on("message:deleted-for-everyone", handleMessageDeletedForEveryone);
     socket.on("message:deleted-for-me", handleMessageDeletedForMe);
     socket.on("connect", handleConnect);
+    socket.on("disconnect", handleDisconnect);
 
     if (socket.connected) handleConnect();
 
@@ -351,6 +409,7 @@ export function useChatSocket(currentUserId) {
       socket.off("message:deleted-for-everyone", handleMessageDeletedForEveryone);
       socket.off("message:deleted-for-me", handleMessageDeletedForMe);
       socket.off("connect", handleConnect);
+      socket.off("disconnect", handleDisconnect);
     };
   }, [
     currentUserId,
@@ -360,6 +419,7 @@ export function useChatSocket(currentUserId) {
     hideMessageInConversation,
     loadContacts,
     loadConversation,
+    clearUnread,
   ]);
 
   /* ---------- coming back to the tab = seen ---------- */
@@ -382,30 +442,42 @@ export function useChatSocket(currentUserId) {
   /* ---------- sending ---------- */
 
   const emitSend = useCallback(
-    (draft) => {
-      const receiverId = draft.receiver_id;
-      getSocket()?.emit(
-        "message:send",
-        { receiverId, body: draft.body, clientId: draft.clientId },
-        (res) => {
-          if (res?.error || !res?.message) {
-            console.error("Send failed:", res?.error);
-            patchConversation(receiverId, (m) =>
-              m.clientId === draft.clientId ? { ...m, pending: false, failed: true } : m
-            );
-            return;
+    (draft) =>
+      new Promise((resolve, reject) => {
+        const receiverId = draft.receiver_id;
+      const socket = getSocket();
+      if (!socket?.connected) {
+        reject(new Error("Not connected"));
+        return;
+      }
+        socket.emit(
+          "message:send",
+          { receiverId, body: draft.body, clientId: draft.clientId },
+          (res) => {
+            if (res?.error || !res?.message) {
+              console.error("Send failed:", res?.error);
+              patchConversation(receiverId, (m) =>
+                m.clientId === draft.clientId
+                  ? { ...m, pending: false, failed: true }
+                  : m
+              );
+              reject(new Error(res?.error || "Could not send message"));
+              return;
+            }
+            upsertInConversation(receiverId, res.message);
+            applyToContacts(receiverId, res.message, { countUnread: false });
+            resolve(res.message);
           }
-          upsertInConversation(receiverId, res.message);
-          applyToContacts(receiverId, res.message, { countUnread: false });
-        }
-      );
-    },
+        );
+      }),
     [patchConversation, upsertInConversation, applyToContacts]
   );
 
   const sendMessage = useCallback(
     (body) => {
-      if (!getSocket() || !activeId) return;
+      if (!getSocket()?.connected || !activeId) {
+        return Promise.reject(new Error("Not connected"));
+      }
 
       const clientId = newClientId();
       const draft = {
@@ -422,7 +494,7 @@ export function useChatSocket(currentUserId) {
 
       upsertInConversation(activeId, draft);
       applyToContacts(activeId, draft, { countUnread: false });
-      emitSend(draft);
+      return emitSend(draft);
     },
     [activeId, currentUserId, upsertInConversation, applyToContacts, emitSend]
   );
@@ -437,7 +509,9 @@ export function useChatSocket(currentUserId) {
       patchConversation(userId, (m) =>
         m.clientId === clientId ? { ...m, failed: false, pending: true } : m
       );
-      emitSend(failed);
+      emitSend(failed).catch((error) =>
+        console.error("Could not retry message:", error)
+      );
     },
     [patchConversation, emitSend]
   );
@@ -512,6 +586,13 @@ export function useChatSocket(currentUserId) {
     isTypingFromActive: typingFrom === activeId,
     sendMessage,
     retryMessage,
+    loadOlder,
+    loadingOlder,
+    hasMoreMessages,
+    contactsError,
+    messagesError,
+    retryContacts,
+    retryMessages,
     updateMessage,
     deleteMessageForMe,
     deleteMessageForEveryone,

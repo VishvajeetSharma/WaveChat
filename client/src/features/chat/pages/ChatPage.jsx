@@ -1,6 +1,6 @@
 import { useAuth } from "../../auth/context/AuthContext.jsx";
 import { useEffect } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import useChatSocket from "../hooks/useChatSocket.js";
 import ContactList from "../components/ContactList.jsx";
 import Conversation from "../components/Conversation.jsx";
@@ -13,6 +13,7 @@ import NotificationSettings from "../../notifications/components/NotificationSet
 export default function ChatPage() {
   const { user, logout } = useAuth();
   const { conversationId } = useParams();
+  const navigate = useNavigate();
   const {
     contacts,
     loadingContacts,
@@ -27,15 +28,27 @@ export default function ChatPage() {
     deleteMessageForMe,
     deleteMessageForEveryone,
     setTyping,
+    loadOlder,
+    loadingOlder,
+    hasMoreMessages,
+    contactsError,
+    messagesError,
+    retryContacts,
+    retryMessages,
   } = useChatSocket(user.id);
 
   const activeContact = contacts.find((c) => c.id === activeId) || null;
 
   useEffect(() => {
-    if (!conversationId) return;
+    if (!conversationId) {
+      setActiveId(null);
+      return;
+    }
     const parsed = Number(conversationId);
     if (Number.isInteger(parsed) && parsed > 0) setActiveId(parsed);
   }, [conversationId, setActiveId]);
+
+  const selectChat = (id) => navigate(`/chat/${id}`);
 
   return (
     // On narrow screens only one pane shows at a time: `in-chat` swaps the list for the chat.
@@ -55,9 +68,20 @@ export default function ChatPage() {
           <ContactList
             contacts={contacts}
             activeId={activeId}
-            onSelect={setActiveId}
+            onSelect={selectChat}
             onlineIds={onlineIds}
           />
+        )}
+        {contactsError && (
+          <div className="message-action-error" role="alert">
+            {contactsError}
+            <button
+              type="button"
+              onClick={() => retryContacts().catch(() => {})}
+            >
+              Retry
+            </button>
+          </div>
         )}
         <div className="sidebar-bottom">
           <div className="me-row">
@@ -86,7 +110,12 @@ export default function ChatPage() {
         onDeleteForMe={deleteMessageForMe}
         onDeleteForEveryone={deleteMessageForEveryone}
         onTyping={setTyping}
-        onBack={() => setActiveId(null)}
+        onBack={() => navigate("/")}
+        onLoadOlder={loadOlder}
+        loadingOlder={loadingOlder}
+        hasMore={hasMoreMessages}
+        messagesError={messagesError}
+        onRetryMessages={retryMessages}
       />
     </div>
   );

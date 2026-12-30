@@ -4,8 +4,10 @@ export const chatApi = {
   getContacts() {
     return apiClient.get("/users").then((r) => r.data.users);
   },
-  getConversation(userId) {
-    return apiClient.get(`/messages/${userId}`).then((r) => r.data.messages);
+  getConversation(userId, { before, limit = 50 } = {}) {
+    return apiClient
+      .get(`/messages/${userId}`, { params: { before, limit } })
+      .then((r) => r.data.messages);
   },
   updateMessage(messageId, body) {
     return apiClient.patch(`/messages/${messageId}`, { body }).then((r) => r.data.message);

@@ -20,8 +20,12 @@ function createHarness() {
   };
   const io = {
     emit() {},
+    emitted: [],
     to() {
       return this;
+    },
+    emit(event, payload) {
+      this.emitted.push({ event, payload });
     },
   };
   return { handlers, socket, io };
@@ -58,13 +62,6 @@ test("non-function send acknowledgement does not crash", async () => {
     created_at: new Date().toISOString(),
   });
 
-  test("send limiter allows configured sends then rejects", () => {
-    const limiter = createSendRateLimiter({ windowMs: 60_000, max: 2 });
-    assert.equal(limiter.allow(10), true);
-    assert.equal(limiter.allow(10), true);
-    assert.equal(limiter.allow(10), false);
-    assert.equal(limiter.allow(11), true);
-  });
   const { handlers, socket, io } = createHarness();
 
   try {
@@ -77,4 +74,38 @@ test("non-function send acknowledgement does not crash", async () => {
     messagesService.markAllDeliveredTo = originalMarkAllDelivered;
     messagesService.sendMessage = originalSendMessage;
   }
+});
+
+test("message:new includes sender username", async () => {
+  const originalMarkAllDelivered = messagesService.markAllDeliveredTo;
+  const originalSendMessage = messagesService.sendMessage;
+  messagesService.markAllDeliveredTo = async () => [];
+  messagesService.sendMessage = async () => ({
+    id: 1,
+    sender_id: 10,
+    receiver_id: 20,
+    body: "hello",
+    created_at: new Date().toISOString(),
+  });
+  const { handlers, socket, io } = createHarness();
+  try {
+    registerChatHandlers(io, socket);
+    await handlers["message:send"](
+      { receiverId: 20, body: "hello", clientId: "client-1" },
+      () => {}
+    );
+    const event = io.emitted.find((item) => item.event === "message:new");
+    assert.equal(event.payload.sender_username, "alice");
+  } finally {
+    messagesService.markAllDeliveredTo = originalMarkAllDelivered;
+    messagesService.sendMessage = originalSendMessage;
+  }
+});
+
+test("send limiter allows configured sends then rejects", () => {
+  const limiter = createSendRateLimiter({ windowMs: 60_000, max: 2 });
+  assert.equal(limiter.allow(10), true);
+  assert.equal(limiter.allow(10), true);
+  assert.equal(limiter.allow(10), false);
+  assert.equal(limiter.allow(11), true);
 });

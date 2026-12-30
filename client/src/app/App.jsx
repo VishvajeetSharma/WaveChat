@@ -40,6 +40,7 @@ export default function App() {
           </ProtectedRoute>
         }
       />
+      <Route path="/chat" element={<Navigate to="/" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

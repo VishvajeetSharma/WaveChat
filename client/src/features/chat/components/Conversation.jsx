@@ -19,18 +19,41 @@ export default function Conversation({
   onDeleteForEveryone,
   onTyping,
   onBack,
+  onLoadOlder,
+  loadingOlder,
+  hasMore,
+  messagesError,
+  onRetryMessages,
 }) {
   const [draft, setDraft] = useState("");
   const [messageActionError, setMessageActionError] = useState("");
+  const [sendError, setSendError] = useState("");
   const listRef = useRef(null);
   const inputRef = useRef(null);
   const typingTimeout = useRef(null);
+  const nearBottomRef = useRef(true);
+  const hasScrolledRef = useRef(false);
+  const justSentRef = useRef(false);
+  const previousContactRef = useRef(null);
 
-  useEffect(() => {
-    if (listRef.current) {
-      listRef.current.scrollTop = listRef.current.scrollHeight;
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const changedContact = previousContactRef.current !== contact?.id;
+    previousContactRef.current = contact?.id;
+    if (changedContact) {
+      el.scrollTop = el.scrollHeight;
+      hasScrolledRef.current = true;
+      nearBottomRef.current = true;
+      return;
     }
-  }, [messages, typing]);
+    if (justSentRef.current || !hasScrolledRef.current || nearBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+      nearBottomRef.current = true;
+    }
+    justSentRef.current = false;
+    hasScrolledRef.current = true;
+  }, [messages, typing, contact?.id]);
 
   useEffect(() => () => clearTimeout(typingTimeout.current), []);
 
@@ -54,13 +77,19 @@ export default function Conversation({
     typingTimeout.current = setTimeout(() => onTyping(false), 1200);
   };
 
-  const handleSend = () => {
+  const handleSend = async () => {
     const trimmed = draft.trim();
     if (!trimmed) return;
-    onSend(trimmed);
-    setDraft("");
-    onTyping(false);
-    clearTimeout(typingTimeout.current);
+    setSendError("");
+    justSentRef.current = true;
+    try {
+      await onSend(trimmed);
+      setDraft("");
+      onTyping(false);
+      clearTimeout(typingTimeout.current);
+    } catch (error) {
+      setSendError(error.message || "Could not send message");
+    }
   };
 
   const handleEditMessage = async (messageId, body) => {
@@ -93,10 +122,31 @@ export default function Conversation({
   };
 
   const handleKeyDown = (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSend();
     }
+  };
+
+  const handleScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
+  };
+
+  const handleLoadOlder = async () => {
+    const el = listRef.current;
+    if (!el) return;
+    const oldHeight = el.scrollHeight;
+    const oldTop = el.scrollTop;
+    try {
+      await onLoadOlder();
+    } catch {
+      // The message load error banner is rendered by the parent.
+    }
+    requestAnimationFrame(() => {
+      el.scrollTop = oldTop + (el.scrollHeight - oldHeight);
+    });
   };
 
   if (!contact) {
@@ -130,7 +180,28 @@ export default function Conversation({
         </div>
       </div>
 
-      <div className="message-list" ref={listRef}>
+      <div className="message-list" ref={listRef} onScroll={handleScroll}>
+        {messagesError && (
+          <div className="message-action-error" role="alert">
+            {messagesError}
+            <button
+              type="button"
+              onClick={() => onRetryMessages().catch(() => {})}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {sendError && (
+          <div className="message-action-error" role="alert">
+            {sendError}
+          </div>
+        )}
+        {hasMore && (
+          <button type="button" className="load-older-btn" onClick={handleLoadOlder} disabled={loadingOlder}>
+            {loadingOlder ? "Loading…" : "Load older messages"}
+          </button>
+        )}
         {messageActionError && (
           <div className="message-action-error" role="alert">
             {messageActionError}
@@ -181,6 +252,7 @@ export default function Conversation({
           rows={1}
           placeholder={`Message ${contact.username}`}
           value={draft}
+          maxLength={4000}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
           aria-label={`Message ${contact.username}`}

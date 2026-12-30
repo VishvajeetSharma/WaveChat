@@ -108,8 +108,8 @@ export function registerChatHandlers(io, socket) {
       // the optimistic bubble it already drew.
       const payload =
         typeof clientId === "string" && clientId
-          ? { ...message, clientId: clientId.slice(0, 64) }
-          : message;
+          ? { ...message, clientId: clientId.slice(0, 64), sender_username: username }
+          : { ...message, sender_username: username };
 
       io.to(`user:${receiverId}`).to(`user:${userId}`).emit("message:new", payload);
       if (typeof ack === "function") ack({ message: payload });

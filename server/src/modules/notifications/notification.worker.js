@@ -5,6 +5,7 @@ import notificationRepository from "./notification.repository.js";
 
 const MAX_ATTEMPTS = 8;
 const POLL_INTERVAL_MS = 5000;
+export const PUSH_TTL_SECONDS = 86400;
 
 function backoffMs(attempt) {
   const base = Math.min(30 * 60 * 1000, 30 * 1000 * 2 ** Math.max(0, attempt - 1));
@@ -139,7 +140,10 @@ export const notificationWorker = {
     }
 
     const payload = { ...job.payload, body: currentNotifications[0].body };
-    const subscriptions = await notificationRepository.findSubscriptions(payload.receiverId);
+    const subscriptions = await notificationRepository.findSubscriptions(
+      payload.receiverId,
+      job.notification_id
+    );
     if (subscriptions.length === 0) {
       await pool.query(
         `UPDATE notification_outbox
@@ -168,10 +172,18 @@ export const notificationWorker = {
               showWhenChatOpen: payload.showWhenChatOpen === true,
               soundEnabled: payload.soundEnabled !== false,
             }),
-            { TTL: 60, urgency: "high", topic: `message-${payload.messageId}` }
+            {
+              TTL: PUSH_TTL_SECONDS,
+              urgency: "high",
+              topic: `message-${payload.messageId}`,
+            }
           )
         );
         await notificationRepository.touchSubscription(subscription.id);
+        await notificationRepository.markDelivered({
+          notificationId: job.notification_id,
+          subscriptionId: subscription.id,
+        });
       } catch (error) {
         const statusCode = error.statusCode;
         if (statusCode === 404 || statusCode === 410) {
