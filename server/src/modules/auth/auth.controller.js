@@ -37,6 +37,21 @@ export const authController = {
     }
     res.status(204).end();
   },
+
+  async changePassword(req, res) {
+    await authService.changePassword({
+      userId: req.user.id,
+      currentPassword: req.body.currentPassword,
+      newPassword: req.body.newPassword,
+    });
+    res.status(204).end();
+  },
+
+  async logoutAll(req, res) {
+    await authService.logoutAll(req.user.id);
+    req.app.get("io").in(`user:${req.user.id}`).disconnectSockets(true);
+    res.status(204).end();
+  },
 };
 
 export default authController;

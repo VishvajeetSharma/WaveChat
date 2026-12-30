@@ -24,10 +24,17 @@ export default function Conversation({
   hasMore,
   messagesError,
   onRetryMessages,
+  onMute,
+  muted,
+  onBlock,
+  onReport,
+  onReply,
+  onReact,
 }) {
   const [draft, setDraft] = useState("");
   const [messageActionError, setMessageActionError] = useState("");
   const [sendError, setSendError] = useState("");
+  const [replyingTo, setReplyingTo] = useState(null);
   const listRef = useRef(null);
   const inputRef = useRef(null);
   const typingTimeout = useRef(null);
@@ -70,6 +77,12 @@ export default function Conversation({
     setDraft("");
   }, [contact?.id]);
 
+  useEffect(() => {
+    const handleReply = (event) => setReplyingTo(event.detail);
+    window.addEventListener("wavechat:reply", handleReply);
+    return () => window.removeEventListener("wavechat:reply", handleReply);
+  }, []);
+
   const handleChange = (e) => {
     setDraft(e.target.value);
     onTyping(true);
@@ -83,10 +96,11 @@ export default function Conversation({
     setSendError("");
     justSentRef.current = true;
     try {
-      await onSend(trimmed);
+      await onSend(trimmed, replyingTo?.id);
       setDraft("");
       onTyping(false);
       clearTimeout(typingTimeout.current);
+      setReplyingTo(null);
     } catch (error) {
       setSendError(error.message || "Could not send message");
     }
@@ -127,6 +141,8 @@ export default function Conversation({
       handleSend();
     }
   };
+
+  const handleReply = (message) => setReplyingTo(message);
 
   const handleScroll = () => {
     const el = listRef.current;
@@ -177,6 +193,9 @@ export default function Conversation({
           >
             {typing ? "typing…" : online ? "Online" : "Offline"}
           </div>
+          <button type="button" onClick={onMute}>{muted ? "Unmute" : "Mute"}</button>
+          <button type="button" onClick={onBlock}>Block</button>
+          <button type="button" onClick={onReport}>Report</button>
         </div>
       </div>
 
@@ -230,6 +249,8 @@ export default function Conversation({
                 onEdit={handleEditMessage}
                 onDeleteForMe={handleDeleteForMe}
                 onDeleteForEveryone={handleDeleteForEveryone}
+                onReply={handleReply}
+                onReact={onReact}
               />
             </div>
           );
@@ -247,6 +268,12 @@ export default function Conversation({
       </div>
 
       <div className="composer">
+        {replyingTo && (
+          <div className="reply-preview">
+            Replying to {replyingTo.body}
+            <button type="button" onClick={() => setReplyingTo(null)}>×</button>
+          </div>
+        )}
         <textarea
           ref={inputRef}
           rows={1}

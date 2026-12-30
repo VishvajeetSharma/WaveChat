@@ -9,6 +9,7 @@ import {
   messageIdSchema,
   updateMessageSchema,
 } from "../../validators/message.validator.js";
+import { searchSchema, reactionSchema } from "../../validators/message.validator.js";
 import config from "../../config/env.js";
 
 const router = Router();
@@ -22,6 +23,8 @@ export const messageEditLimiter = rateLimit({
 });
 
 router.use(authenticate);
+
+router.get("/search", validate(searchSchema), asyncHandler(messagesController.search));
 
 router.get(
   "/:userId",
@@ -43,6 +46,16 @@ router.delete(
   "/:id",
   validate(messageIdSchema),
   asyncHandler(messagesController.deleteForEveryone)
+);
+router.post(
+  "/:id/reactions",
+  validate(reactionSchema),
+  asyncHandler(messagesController.addReaction)
+);
+router.delete(
+  "/:id/reactions/:emoji",
+  validate(reactionSchema),
+  asyncHandler(messagesController.removeReaction)
 );
 
 export default router;

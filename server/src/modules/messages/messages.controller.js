@@ -1,4 +1,5 @@
 import messagesService from "./messages.service.js";
+import messagesRepository from "./messages.repository.js";
 
 export const messagesController = {
   async getConversation(req, res) {
@@ -13,6 +14,38 @@ export const messagesController = {
     });
 
     res.json({ messages });
+  },
+
+  async search(req, res) {
+    const messages = await messagesService.search({
+      currentUserId: req.user.id,
+      conversationId: req.query.conversationId,
+      query: req.query.q,
+      limit: req.query.limit,
+    });
+    res.json({ messages });
+  },
+
+  async addReaction(req, res) {
+    await messagesService.addReaction({
+      messageId: req.params.id,
+      userId: req.user.id,
+      emoji: req.body.emoji,
+    });
+    const reactions = await messagesRepository.getReactions(req.params.id);
+    req.app.get("io").emit("message:reaction", { messageId: req.params.id, reactions });
+    res.json({ reactions });
+  },
+
+  async removeReaction(req, res) {
+    await messagesService.removeReaction({
+      messageId: req.params.id,
+      userId: req.user.id,
+      emoji: req.params.emoji,
+    });
+    const reactions = await messagesRepository.getReactions(req.params.id);
+    req.app.get("io").emit("message:reaction", { messageId: req.params.id, reactions });
+    res.json({ reactions });
   },
 
   async updateMessage(req, res) {

@@ -35,7 +35,14 @@ export const messagesService = {
     return messages;
   },
 
-  async sendMessage({ senderId, senderUsername, receiverId, body, clientId }) {
+  async sendMessage({
+    senderId,
+    senderUsername,
+    receiverId,
+    body,
+    clientId,
+    replyToId,
+  }) {
     const trimmed = (body || "").trim();
 
     if (!trimmed) {
@@ -63,7 +70,21 @@ export const messagesService = {
       receiverId,
       body: trimmed,
       clientId: clientId || null,
+      replyToId,
     });
+  },
+
+  async search({ currentUserId, conversationId, query, limit }) {
+    return messagesRepository.search({ currentUserId, conversationId, query, limit });
+  },
+
+  async addReaction({ messageId, userId, emoji }) {
+    if (!/^.{1,32}$/u.test(emoji)) throw AppError.badRequest("Invalid emoji");
+    await messagesRepository.addReaction({ messageId, userId, emoji });
+  },
+
+  async removeReaction({ messageId, userId, emoji }) {
+    await messagesRepository.removeReaction({ messageId, userId, emoji });
   },
 
   async updateMessage({ messageId, senderId, body }) {

@@ -1,588 +1,342 @@
 # WaveChat
 
-WaveChat is a full-stack, real-time one-to-one chat application built with React, Express, PostgreSQL, and Socket.IO. It supports live messaging, typing indicators, online presence, message delivery and read receipts, browser notifications, message editing/deletion, dark and light themes, and responsive desktop/mobile layouts.
-
-The project is designed like a small production chat system rather than a basic socket demo. It combines REST APIs for account and message operations with WebSockets for real-time events and PostgreSQL for durable chat and notification data.
-
----
-
-## 1. Project overview
-
-WaveChat allows users to create an account, sign in, see available users, start a private conversation, exchange messages, and track the status of sent messages.
-
-The application is not a group-chat system. Each conversation is explicitly between two users. A sender and a receiver are linked in the database by their user IDs, and the server enforces ownership and access rules before allowing message actions.
-
-### Core goals
-
-- Deliver real-time messages without page refreshes.
-- Preserve messages in PostgreSQL for chat history.
-- Show sent, delivered, and seen states.
-- Support browser push notifications even when the chat is not open.
-- Prevent unauthorized editing or deletion.
-- Provide a responsive and theme-aware user experience.
-- Handle reconnects and delivery states correctly.
-
----
-
-## 2. Key features
-
-### Authentication
-
-- Username and password signup.
-- User login.
-- Password hashing with bcrypt.
-- Short-lived JWT access tokens.
-- Refresh tokens with server-side rotation.
-- Refresh session records stored in PostgreSQL.
-- Revoked or expired refresh sessions are rejected.
-- Protected REST and Socket.IO routes.
-- Login rate limiting to reduce credential abuse.
-- Sign-out flow that revokes the refresh session.
-
-### Real-time messaging
-
-- One-to-one text messaging with Socket.IO.
-- Optimistic message rendering in the sender's UI.
-- Pending and retry states for failed messages.
-- Client-generated IDs to match temporary messages with server messages.
-- Server acknowledgements and duplicate-safe message updates.
-- Message history loaded from REST APIs.
-- Automatic scrolling to the latest message.
-- Enter to send and Shift+Enter for a new line.
-- Multi-line message composer.
-
-### Message status
-
-WaveChat uses WhatsApp-style receipt states:
-
-- **Sent:** the message exists on the server.
-- **Delivered:** the receiver is connected or the receiver next comes online.
-- **Seen:** the receiver opens the conversation in a visible browser tab.
-
-The UI is updated through dedicated Socket.IO delivery and read events.
-
-### Presence and typing
-
-- Users appear online while at least one live socket is connected.
-- Multiple tabs/sockets for the same user are handled without marking the user offline too early.
-- The server tracks online users and broadcasts presence changes.
-- The receiver sees a typing indicator while the sender is composing.
-- Typing notifications stop after the user pauses.
-
-### Message management
-
-- Edit a message within six hours of sending.
-- Delete a message for the current user.
-- Delete a message for everyone within six hours.
-- Deleted-for-everyone messages are shown as placeholders.
-- The server prevents edits or everyone-deletes after the action window expires.
-- Users can only edit or delete for everyone when they own the message.
-
-### Notifications
-
-- Browser push subscription using Web Push and VAPID.
-- In-app notification history.
-- Unread notification count.
-- Mark individual notifications as read.
-- Mark all notifications as read.
-- Notification preferences for desktop notifications, previews, sound, and chat-open behavior.
-- Durable notification and outbox tables in PostgreSQL.
-- Notification worker with retries and backoff.
-
-### User interface
-
-- Responsive sidebar and conversation layout.
-- Mobile-specific back navigation into and out of conversations.
-- Dark and light theme modes.
-- Theme preference saved in local storage.
-- Automatic OS theme as the default.
-- Contact list with unread count and latest-message preview.
-- Day separators in conversation history.
-- Contact avatars and online status.
-- Accessible labels and menu controls.
-- Error and retry states for failed message sends.
-
----
-
-## 3. Technology stack
-
-### Frontend
-
-| Technology | Use |
-|---|---|
-| React 18 | Component-based user interface |
-| React Router | Login, signup, chat, and conversation routes |
-| Socket.IO Client | Real-time messaging and presence |
-| Axios | REST API communication |
-| Vite | Development server and production build |
-| CSS | Theme variables, responsive layout, and UI states |
-| Web Push API | Browser notification subscriptions |
-
-### Backend
-
-| Technology | Use |
-|---|---|
-| Node.js | JavaScript runtime |
-| Express | REST API server |
-| Socket.IO | Bidirectional real-time events |
-| PostgreSQL | Persistent application data |
-| pg | PostgreSQL connection pool and queries |
-| bcryptjs | Password hashing |
-| JSON Web Tokens | Access and refresh authentication |
-| Zod | Request validation |
-| Helmet | Security HTTP headers |
-| CORS | Controlled cross-origin access |
-| express-rate-limit | Authentication endpoint rate limiting |
-| web-push | Browser push notification delivery |
-
----
-
-## 4. System architecture
-
-```text
-Browser / React Client
-        |
-        | HTTP/REST: authentication, history, users, notifications
-        | Socket.IO: send, typing, presence, delivery, read
-        v
-Express + Socket.IO Server
-        |
-        | SQL queries and transactions
-        v
-PostgreSQL
-  - users
-  - messages
-  - refresh sessions
-  - push subscriptions
-  - notifications
-  - notification outbox
-```
-
-The frontend is separated into authentication, chat, notification, shared UI, API, socket, and theme modules. The backend follows a route -> controller -> service -> repository structure.
-
-### Backend structure
-
-- **Routes:** define HTTP endpoints.
-- **Controllers:** handle HTTP request and response behavior.
-- **Services:** implement business rules.
-- **Repositories:** perform database operations.
-- **Validators:** validate request bodies and parameters.
-- **Middlewares:** handle authentication and common errors.
-- **Sockets:** handle real-time events and acknowledgements.
-- **Migrations:** create and evolve database tables.
-
-This separation keeps database logic, validation, and real-time behavior from leaking into route/controller code.
-
----
-
-## 5. Authentication flow
-
-1. The user signs up or logs in.
-2. The server validates the username and password.
-3. The password is verified with bcrypt or a bcrypt hash is created.
-4. The server returns a short-lived access token and a refresh token.
-5. The refresh token is represented by a server-side JTI/session record.
-6. Protected REST APIs and Socket.IO connections verify the access token.
-7. When the access token expires, the client refreshes it using the refresh token.
-8. Refresh token rotation replaces the previous session JTI.
-9. Logout revokes the server-side refresh session.
-
-Refresh rotation helps prevent replay from remaining valid indefinitely after a successful refresh.
-
----
-
-## 6. Real-time message flow
-
-1. The sender types a message and the client creates a unique `clientId`.
-2. The client immediately displays an optimistic message with a pending state.
-3. The client sends `message:send` over Socket.IO.
-4. The server validates the sender, receiver, and message length.
-5. PostgreSQL stores the message.
-6. A notification and notification outbox event are created in the same database transaction.
-7. If the receiver is online, the message is marked delivered.
-8. The server broadcasts `message:new` to both users.
-9. The sender replaces the optimistic message with the server copy.
-10. If the receiver has the conversation open and visible, the server marks the message seen.
-11. The sender receives `message:read` and updates the receipt ticks.
-
-If a send fails, the UI keeps the failed message visible and provides a retry action.
-
----
-
-## 7. Data model
-
-### Users
-
-- `id`
-- `username`
-- `password_hash`
-- `created_at`
-- `last_seen_at`
-
-### Messages
-
-- `id`
-- `sender_id`
-- `receiver_id`
-- `body`
-- `delivered_at`
-- `read_at`
-- `edited_at`
-- `deleted_for_everyone_at`
-- `created_at`
-
-### Refresh sessions
-
-- `jti`
-- `user_id`
-- `expires_at`
-- `revoked_at`
-- `created_at`
-
-### Push subscriptions
-
-- Push endpoint
-- P256DH key
-- Authentication secret
-- User and browser metadata
-
-### Notifications
-
-- Recipient
-- Sender
-- Source message
-- Conversation
-- Type
-- Title
-- Body
-- Read state
-
-### Notification outbox
-
-- Notification reference
-- Event type
-- JSON payload
-- Status
-- Attempts
-- Next retry time
-- Error information
-
----
-
-## 8. Database design choices
-
-The initial messages table stores direct sender/receiver pairs. A pair index using `LEAST` and `GREATEST` makes conversation lookups independent of who is the sender or receiver.
-
-Separate columns track delivery and read timestamps because:
-
-- `sent` means the row was created.
-- `delivered` means the receiver connection was available or came online.
-- `seen` means the receiver actually opened the conversation.
-
-Delete-for-me is stored separately in a `message_deletions` table instead of deleting the shared message row. This allows one participant to hide a message while preserving it for the other participant.
-
-Delete-for-everyone uses a timestamp on the shared message. Both users can see a deleted placeholder rather than the original text.
-
-Notifications use an outbox pattern so notification delivery is not allowed to break the message transaction. The worker processes pending outbox records asynchronously and retries failed work.
-
----
-
-## 9. Security considerations
-
-- Passwords are hashed and never stored as plain text.
-- Authentication is required for protected REST resources.
-- Socket events validate the authenticated user and recipient.
-- Access and refresh tokens are separate JWT configurations.
-- Refresh sessions can be revoked.
-- Zod validates request inputs.
-- Express Helmet adds HTTP security headers.
-- CORS is restricted to configured client origins.
-- Authentication endpoints are rate limited.
-- Message editing and delete-for-everyone are limited to the owner and six-hour window.
-- Delete-for-me is scoped to the requesting user.
-- Database foreign keys use cascade deletion where appropriate.
-- Operational errors are surfaced safely instead of leaking internal details.
-
----
-
-## 10. Project structure
+WaveChat is a one-to-one real-time chat application built with React + Vite, Express, Socket.IO, PostgreSQL, and Web Push.
+
+## What is included
+
+- Signup/login with JWT access tokens and rotated refresh sessions
+- One-to-one real-time messaging, presence, typing, delivery, and read receipts
+- Message history with older-message pagination
+- Message edit/delete, replies, emoji reactions, and full-text message search
+- User search, blocking, reporting, and server-enforced block checks
+- Password change and logout from all devices
+- Browser push subscriptions, notification history/preferences, and durable outbox retries
+- Chat mute using existing notification preference data
+- Responsive React UI with light/dark themes
+- Case-insensitive username uniqueness and clientId-based send idempotency
+- REST and Socket.IO contracts kept backward compatible where possible
+
+## Repository layout
 
 ```text
 chat-app/
-├── client/
-│   ├── src/
-│   │   ├── app/
-│   │   ├── features/
-│   │   │   ├── auth/
-│   │   │   ├── chat/
-│   │   │   └── notifications/
-│   │   ├── lib/
-│   │   ├── shared/
-│   │   └── styles/
-│   └── package.json
-├── server/
-│   ├── migrations/
-│   ├── src/
-│   │   ├── config/
-│   │   ├── db/
-│   │   ├── middlewares/
-│   │   ├── modules/
-│   │   ├── sockets/
-│   │   └── validators/
-│   └── package.json
-└── package.json
+  client/                 React + Vite frontend
+    src/
+      app/                App/providers/routes
+      features/           Auth, chat, notifications
+      lib/                Axios and Socket.IO clients
+      shared/             Shared components/utilities
+  server/
+    migrations/           Ordered PostgreSQL migrations
+    src/
+      config/             Environment, database, Socket.IO, Web Push
+      modules/            Auth, users, messages, notifications
+      sockets/            Socket authentication/chat handlers/presence
+      validators/         Zod request validators
+      middlewares/        Auth, validation, errors
+    test/                 Node built-in tests
+  package.json            npm workspaces and root commands
 ```
 
----
-
-## 11. Running the project locally
-
-### Requirements
+## Requirements
 
 - Node.js 18.17 or newer
-- npm
-- PostgreSQL
-- A browser that supports WebSockets
-- HTTPS or localhost for browser push subscriptions
+- npm 9 or newer
+- PostgreSQL 14 or newer
+- A modern browser for the client
+- Optional: VAPID keys for browser push notifications
 
-### 1. Install dependencies
+## Install
+
+From the repository root:
 
 ```bash
 npm install
 ```
 
-### 2. Create a PostgreSQL database
+The root package uses npm workspaces for `server` and `client`.
+
+## PostgreSQL
+
+Create a database and user, or use an existing PostgreSQL account:
 
 ```sql
 CREATE DATABASE wavechat;
 ```
 
-### 3. Configure server environment variables
+Set the server environment variables to point to that database, then run:
 
-Create `server/.env`:
+```bash
+npm run migrate
+```
 
-```env
-NODE_ENV=development
-PORT=4000
+The migration runner:
 
-PGHOST=localhost
-PGPORT=5432
+- Creates `schema_migrations` if needed
+- Reads `server/migrations/*.sql` in sorted filename order
+- Applies only migrations not already recorded
+- Runs each migration in a transaction
+- Records the migration filename after success
+
+Do not edit old migrations. Put database changes in a new migration file.
+
+### Migration order
+
+1. `001_init.sql` - users, messages, conversation index
+2. `002_message_delivery.sql` - delivery timestamps/index
+3. `003_notification_system.sql` - push subscriptions, notification history/preferences/outbox
+4. `004_notification_outbox_unique.sql` - outbox uniqueness
+5. `005_refresh_sessions.sql` - refresh session revocation records
+6. `006_message_editing.sql` - edited_at
+7. `007_message_delete_scopes.sql` - delete-for-everyone/deletions
+8. `008_case_insensitive_username_unique.sql` - lower(username) unique index
+9. `009_message_client_id.sql` - clientId idempotency
+10. `010_notification_deliveries.sql` - per-device delivered tracking
+11. `011_phase5_social_auth_messages.sql` - replies, user blocks/reports, reactions, full-text index
+
+## Environment variables
+
+### Server
+
+The server loads `server/.env` through `dotenv/config`. Create `server/.env` locally.
+
+Required:
+
+```dotenv
+JWT_SECRET=replace_with_a_long_random_secret
 PGDATABASE=wavechat
 PGUSER=postgres
-PGPASSWORD=your_password
+```
+
+Common optional values:
+
+```dotenv
+NODE_ENV=development
+PORT=4000
+PGHOST=localhost
+PGPORT=5432
+PGPASSWORD=
 PG_POOL_MAX=10
 
-JWT_SECRET=replace_with_a_long_random_secret
-JWT_REFRESH_SECRET=replace_with_a_different_long_random_secret
+CLIENT_ORIGIN=http://localhost:5173
+TRUST_PROXY=false
+
+JWT_REFRESH_SECRET=
 JWT_EXPIRES_IN=15m
 JWT_REFRESH_EXPIRES_IN=30d
 
-CLIENT_ORIGIN=http://localhost:5173
-
 AUTH_RATE_LIMIT_WINDOW_MS=900000
 AUTH_RATE_LIMIT_MAX=20
+MESSAGE_SEND_RATE_LIMIT_WINDOW_MS=60000
+MESSAGE_SEND_RATE_LIMIT_MAX=30
+MESSAGE_EDIT_RATE_LIMIT_WINDOW_MS=60000
+MESSAGE_EDIT_RATE_LIMIT_MAX=20
 
 VAPID_PUBLIC_KEY=
 VAPID_PRIVATE_KEY=
 VAPID_SUBJECT=
 ```
 
-The VAPID values are optional until browser push notifications are required.
+Variable notes:
 
-### 4. Run migrations
+- `JWT_SECRET` is required. `JWT_REFRESH_SECRET` defaults to `<JWT_SECRET>:refresh`.
+- `PGDATABASE` and `PGUSER` are required by the server configuration.
+- `PGPASSWORD` may be empty for local trust-auth PostgreSQL.
+- `CLIENT_ORIGIN` accepts comma-separated origins.
+- `TRUST_PROXY` accepts `true`, `false`, a hop count such as `2`, or a proxy address/subnet string.
+- Set `TRUST_PROXY` only when the app is behind a trusted reverse proxy.
+- VAPID values are optional in development. Production Web Push initialization requires all three.
+- `VAPID_SUBJECT` should be a `mailto:` or HTTPS contact URL.
 
-```bash
-npm run migrate
+### Client
+
+Create `client/.env` when the API URL differs from the default:
+
+```dotenv
+VITE_API_URL=http://localhost:4000
 ```
 
-### 5. Start both frontend and backend
+The client defaults to `http://localhost:4000`.
+
+## Run locally
+
+Start both server and client from the repository root:
 
 ```bash
 npm run dev
 ```
 
-The development app normally runs at:
+This runs:
 
-- Frontend: `http://localhost:5173`
-- Backend: `http://localhost:4000`
-- Health check: `http://localhost:4000/api/health`
+- Server: `npm run dev -w server`
+- Client: `npm run dev -w client`
 
-### 6. Build the frontend
+The client uses Vite at `http://localhost:5173` by default. The server listens at `http://localhost:4000` by default.
+
+Run only one workspace:
+
+```bash
+npm run dev -w server
+npm run dev -w client
+```
+
+## Build
+
+Build the production client:
 
 ```bash
 npm run build:client
 ```
 
----
+Or:
 
-## 12. API summary
+```bash
+npm run build -w client
+```
 
-### Authentication
+The Vite output is written to `client/dist`.
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| `POST` | `/api/auth/signup` | Create an account |
-| `POST` | `/api/auth/login` | Authenticate a user |
-| `POST` | `/api/auth/refresh` | Rotate refresh session |
-| `POST` | `/api/auth/logout` | Revoke refresh session |
+## Tests
 
-### Users
-
-| Method | Endpoint | Purpose |
-|---|---|---|
-| `GET` | `/api/users/` | List available users and chat previews |
-
-### Messages
-
-| Method | Endpoint | Purpose |
-|---|---|---|
-| `GET` | `/api/messages/:userId` | Get conversation history |
-| `PATCH` | `/api/messages/:id` | Edit a message |
-| `POST` | `/api/messages/:id/delete-for-me` | Hide a message for the current user |
-| `DELETE` | `/api/messages/:id` | Delete a message for everyone |
-
-### Notifications
-
-| Method | Endpoint | Purpose |
-|---|---|---|
-| `GET` | `/api/notifications/vapid-public-key` | Get the public push key |
-| `POST` | `/api/notifications/subscribe` | Save a push subscription |
-| `POST` | `/api/notifications/unsubscribe` | Remove a push subscription |
-| `GET` | `/api/notifications` | Load notification history |
-| `GET` | `/api/notifications/unread-count` | Read unread count |
-| `PATCH` | `/api/notifications/:id/read` | Mark one notification as read |
-| `PATCH` | `/api/notifications/read-all` | Mark all notifications as read |
-| `GET/PATCH` | `/api/notifications/preferences` | Read or update preferences |
-
-### Socket.IO events
-
-| Event | Direction | Purpose |
-|---|---|---|
-| `message:send` | Client -> server | Send a message |
-| `message:new` | Server -> clients | Broadcast a new message |
-| `message:typing` | Bidirectional | Send typing status |
-| `message:read` | Bidirectional | Mark messages seen |
-| `message:delivered` | Server -> sender | Update delivery status |
-| `message:updated` | Server -> clients | Broadcast an edit |
-| `message:deleted-for-me` | Server -> clients | Hide a message for one user |
-| `message:deleted-for-everyone` | Server -> clients | Broadcast a delete |
-| `presence:update` | Server -> clients | Update online/offline status |
-| `presence:get` | Client -> server | Request online-user snapshot |
-
----
-
-## 13. Testing
-
-The server uses Node's built-in test runner.
+Server tests use Node's built-in test runner:
 
 ```bash
 npm test -w server
 ```
 
-The existing message tests cover:
+The server test setup supplies test defaults for:
 
-- The six-hour message action cutoff.
-- Rejection of editing expired messages.
-- Rejection of deleting expired messages for everyone.
-- Rejection before persistence for expired actions.
+- `PGDATABASE=chatapp_test`
+- `PGUSER=postgres`
+- `JWT_SECRET=test-access-secret-with-enough-entropy`
+- `NODE_ENV=test`
 
-Additional testing areas for a production release would include authentication, refresh rotation, socket delivery, read receipts, notification retries, and database concurrency.
+Repository tests mock database calls where necessary. No manual environment setup is required for the current test suite.
 
----
+Client tests:
 
-## 14. Engineering challenges and solutions
+```bash
+npm test -w client
+```
 
-### Keeping optimistic messages and server messages synchronized
+The client test script runs the basic chat helper tests.
 
-**Challenge:** A message sent by the client may appear before the server assigns an ID.
+## Lint and audit
 
-**Solution:** A temporary client ID is attached to the optimistic message. The server acknowledges the persisted message and returns the client ID. The reducer replaces or merges the temporary message instead of adding a duplicate.
+Server ESLint:
 
-### Delivery receipts for offline users
+```bash
+npm run lint -w server
+```
 
-**Challenge:** A single sent message should become delivered after the receiver reconnects.
+Workspace audit:
 
-**Solution:** Pending delivery timestamps are stored as `NULL`. When the receiver connects, the server marks waiting messages delivered and broadcasts the updated IDs to each sender.
+```bash
+npm audit
+```
 
-### Seen receipts without false positives
+You can also audit one workspace:
 
-**Challenge:** Loading chat history should not automatically mark messages as seen.
+```bash
+npm audit -w server
+npm audit -w client
+```
 
-**Solution:** The REST history endpoint does not mark messages seen. The client emits `message:read` only when the target conversation is active and the tab is visible.
+## Main REST endpoints
 
-### Multiple tabs or sockets
+Authentication:
 
-**Challenge:** A user could have one tab open but close another, causing incorrect offline status.
+- `POST /api/auth/signup`
+- `POST /api/auth/login`
+- `POST /api/auth/refresh`
+- `POST /api/auth/logout`
+- `PATCH /api/auth/password`
+- `POST /api/auth/logout-all`
 
-**Solution:** Presence tracks socket IDs per user. The user is marked offline only when the last active socket disconnects.
+Users:
 
-### Delete for me versus delete for everyone
+- `GET /api/users`
+- `GET /api/users/search?q=...`
+- `POST /api/users/:id/block`
+- `POST /api/users/:id/report`
 
-**Challenge:** One deletion scope must not affect the other participant's view.
+Messages:
 
-**Solution:** Delete-for-me creates a per-user deletion record. Delete-for-everyone updates the shared message with a deletion timestamp.
+- `GET /api/messages/:userId?before=...&limit=...`
+- `GET /api/messages/search?q=...&conversationId=...`
+- `PATCH /api/messages/:id`
+- `POST /api/messages/:id/delete-for-me`
+- `DELETE /api/messages/:id`
+- `POST /api/messages/:id/reactions`
+- `DELETE /api/messages/:id/reactions/:emoji`
 
-### Notification delivery reliability
+Notifications:
 
-**Challenge:** A push provider failure should not leave notification state inconsistent or block chat delivery.
+- `GET /api/notifications/vapid-public-key`
+- `POST /api/notifications/subscribe`
+- `POST /api/notifications/unsubscribe`
+- `GET /api/notifications`
+- `GET /api/notifications/unread-count`
+- `PATCH /api/notifications/:id/read`
+- `PATCH /api/notifications/read-all`
+- `GET/PATCH /api/notifications/preferences`
 
-**Solution:** Messages, notifications, and outbox records are created transactionally. A background worker processes outbox events and retries failures.
+## Main Socket.IO events
 
-### Theme text contrast
+Client to server:
 
-**Challenge:** Theme colors from a shared global text token can reduce contrast in colored message bubbles.
+- `message:send` - send a message; supports `clientId` and `replyToId`
+- `message:typing`
+- `message:read`
+- `presence:get`
 
-**Solution:** Bubble text and metadata use bubble-specific theme tokens, and deleted text inherits the bubble's own text color. This keeps sent and received content readable in both themes.
+Server to client:
 
----
+- `message:new`
+- `message:delivered`
+- `message:read`
+- `message:typing`
+- `message:updated`
+- `message:deleted-for-me`
+- `message:deleted-for-everyone`
+- `message:reaction`
+- `presence:update`
+- `presence:snapshot`
 
-## 15. Interview talking points
+The socket auth callback reads the latest access token from local storage. On `connect_error`, the client refreshes the access token and reconnects.
 
-### What does the app do?
+## Data and reliability behavior
 
-"WaveChat is a real-time one-to-one chat application where users can authenticate, message each other, track delivery and read status, receive browser notifications, edit or delete messages, and see online and typing states."
+- Messages are stored in PostgreSQL.
+- Sending with the same `clientId` from the same sender is idempotent.
+- Message send/edit rate limits are enforced.
+- Invalid JSON returns HTTP 400.
+- Block relationships are checked server-side before message send.
+- Refresh sessions are server-side records and can be revoked.
+- Logout-all revokes all refresh sessions and disconnects user sockets.
+- Notification persistence and message creation are transaction-coupled.
+- Notification outbox jobs retry with backoff.
+- Successful push delivery is recorded per notification/subscription to avoid resend.
+- Conversation queries use `LEAST/GREATEST` pair predicates matching `idx_messages_pair`.
 
-### What is the frontend architecture?
+## Production notes
 
-"The frontend uses React feature modules for authentication, chat, and notifications. State is managed with React hooks and context. REST APIs handle history and account operations, while Socket.IO manages real-time events."
+- Set `NODE_ENV=production`.
+- Set strong `JWT_SECRET` and `JWT_REFRESH_SECRET`.
+- Set `CLIENT_ORIGIN` to the deployed frontend origin.
+- Set `TRUST_PROXY` only for a trusted reverse proxy.
+- Configure VAPID keys for browser push.
+- Run migrations before starting the server.
+- Use HTTPS for secure cookies and browser push.
+- Use a persistent PostgreSQL database and backups.
+- Consider Redis/Pub/Sub for multiple server instances and distributed presence.
 
-### What is the backend architecture?
+## Troubleshooting
 
-"The backend uses Express routes, controllers, services, repositories, Zod validation, and PostgreSQL. Socket.IO is integrated into the HTTP server for real-time events."
-
-### How are messages persisted?
-
-"Each message is stored in a PostgreSQL table with sender ID, receiver ID, body, timestamps, and receipt fields. Conversation queries use an index on the unordered pair of sender and receiver."
-
-### How does Socket.IO authentication work?
-
-"The socket connection verifies the access token and attaches the authenticated user to the socket. Real-time events use that authenticated user as the sender instead of trusting a sender ID from the client."
-
-### How do read receipts work?
-
-"The client emits `message:read` when an active conversation is visible. The server updates matching unread messages and emits `message:read` back to the sender with the affected IDs."
-
-### How are refresh tokens handled?
-
-"The refresh token contains a JTI that maps to a database session. Refresh rotates the JTI and revokes or replaces the previous session, preventing indefinite reuse."
-
-### How are notifications made reliable?
-
-"Notification records and an outbox row are created with the message in a database transaction. A worker processes the outbox asynchronously and retries failed delivery attempts."
-
-### How was security considered?
-
-"Passwords are hashed, protected routes require authentication, inputs are validated, CORS and Helmet are used, refresh sessions are stored server-side, and message actions are protected by ownership and time-window rules."
-
-### What would you improve next?
-
-- Add automated end-to-end and integration tests.
-- Add Redis for distributed socket scaling and presence.
-- Use Redis Pub/Sub or a dedicated event bus for multiple server instances.
-- Add image/file attachments.
-- Add pagination or cursor-based infinite scroll.
-- Add message search.
-- Improve horizontal scalability of the notification worker.
-- Add end-to-end encryption.
-- Add CI/CD pipelines and container deployment.
-- Add structured application metrics and distributed tracing.
+- `Missing required environment variable: JWT_SECRET` - add `JWT_SECRET` to `server/.env`.
+- `Missing required environment variable: PGDATABASE` / `PGUSER` - add database values.
+- `database "chatapp_test" does not exist` - the test setup only supplies defaults; create the test database if a test performs a real connection.
+- `ECONNREFUSED` on PostgreSQL - verify `PGHOST`, `PGPORT`, database/user/password.
+- CORS errors - add the frontend origin to `CLIENT_ORIGIN`.
+- Socket authentication errors - verify `VITE_API_URL`, access token refresh, and server JWT secret.
+- Push not configured - set all three VAPID variables.

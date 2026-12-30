@@ -92,6 +92,21 @@ export const authService = {
     }
     await authSessionsRepository.revoke(payload.jti);
   },
+
+  async changePassword({ userId, currentPassword, newPassword }) {
+    const user = await usersRepository.findByIdWithPassword(userId);
+    if (!user || !(await comparePassword(currentPassword, user.password_hash))) {
+      throw AppError.unauthorized("Current password is incorrect");
+    }
+    await usersRepository.updatePassword({
+      userId,
+      passwordHash: await hashPassword(newPassword),
+    });
+  },
+
+  async logoutAll(userId) {
+    await authSessionsRepository.revokeAll(userId);
+  },
 };
 
 export default authService;

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import "./setup-env.js";
 import messagesService from "../src/modules/messages/messages.service.js";
+import usersRepository from "../src/modules/users/users.repository.js";
 import {
   createSendRateLimiter,
   registerChatHandlers,
@@ -53,6 +54,7 @@ test("null socket payloads do not crash handlers", async () => {
 test("non-function send acknowledgement does not crash", async () => {
   const originalMarkAllDelivered = messagesService.markAllDeliveredTo;
   const originalSendMessage = messagesService.sendMessage;
+  const originalIsBlocked = usersRepository.isBlocked;
   messagesService.markAllDeliveredTo = async () => [];
   messagesService.sendMessage = async () => ({
     id: 1,
@@ -61,6 +63,7 @@ test("non-function send acknowledgement does not crash", async () => {
     body: "hello",
     created_at: new Date().toISOString(),
   });
+  usersRepository.isBlocked = async () => false;
 
   const { handlers, socket, io } = createHarness();
 
@@ -73,12 +76,14 @@ test("non-function send acknowledgement does not crash", async () => {
   } finally {
     messagesService.markAllDeliveredTo = originalMarkAllDelivered;
     messagesService.sendMessage = originalSendMessage;
+    usersRepository.isBlocked = originalIsBlocked;
   }
 });
 
 test("message:new includes sender username", async () => {
   const originalMarkAllDelivered = messagesService.markAllDeliveredTo;
   const originalSendMessage = messagesService.sendMessage;
+  const originalIsBlocked = usersRepository.isBlocked;
   messagesService.markAllDeliveredTo = async () => [];
   messagesService.sendMessage = async () => ({
     id: 1,
@@ -87,6 +92,7 @@ test("message:new includes sender username", async () => {
     body: "hello",
     created_at: new Date().toISOString(),
   });
+  usersRepository.isBlocked = async () => false;
   const { handlers, socket, io } = createHarness();
   try {
     registerChatHandlers(io, socket);
@@ -99,6 +105,34 @@ test("message:new includes sender username", async () => {
   } finally {
     messagesService.markAllDeliveredTo = originalMarkAllDelivered;
     messagesService.sendMessage = originalSendMessage;
+    usersRepository.isBlocked = originalIsBlocked;
+  }
+});
+
+test("blocked users cannot send messages", async () => {
+  const originalMarkAllDelivered = messagesService.markAllDeliveredTo;
+  const originalSendMessage = messagesService.sendMessage;
+  const originalIsBlocked = usersRepository.isBlocked;
+  messagesService.markAllDeliveredTo = async () => [];
+  messagesService.sendMessage = async () => {
+    assert.fail("blocked send must not reach message service");
+  };
+  usersRepository.isBlocked = async () => true;
+  const { handlers, socket, io } = createHarness();
+  let ackResult;
+  try {
+    registerChatHandlers(io, socket);
+    await handlers["message:send"](
+      { receiverId: 20, body: "hello" },
+      (result) => {
+        ackResult = result;
+      }
+    );
+    assert.equal(ackResult.error, "You cannot message this user");
+  } finally {
+    messagesService.markAllDeliveredTo = originalMarkAllDelivered;
+    messagesService.sendMessage = originalSendMessage;
+    usersRepository.isBlocked = originalIsBlocked;
   }
 });
 

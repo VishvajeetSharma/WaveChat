@@ -45,6 +45,8 @@ export default function MessageBubble({
   onEdit,
   onDeleteForMe,
   onDeleteForEveryone,
+  onReply,
+  onReact,
 }) {
   const status = mine ? getMessageStatus(message) : null;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -53,6 +55,7 @@ export default function MessageBubble({
   const [editBody, setEditBody] = useState(message.body);
   const [saving, setSaving] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [reaction, setReaction] = useState(null);
   const bubbleRef = useRef(null);
   const persisted = Number.isInteger(message.id) && !message.pending && !message.failed;
   const withinActionWindow =
@@ -132,6 +135,15 @@ export default function MessageBubble({
     }
   };
 
+  const react = async () => {
+    const emoji = window.prompt("Emoji reaction", "👍");
+    if (!emoji) return;
+    const reactions = await onReact?.(message.id, emoji);
+    const count = reactions?.find((item) => item.emoji === emoji)?.count || 0;
+    setReaction({ emoji, count });
+    setMenuOpen(false);
+  };
+
   return (
     <div
       className={`message-row ${mine ? "mine" : "theirs"}${startsGroup ? " group-start" : ""}`}
@@ -176,6 +188,11 @@ export default function MessageBubble({
                 onRetry={() => onRetry?.(message.clientId)}
               />
             )}
+            {reaction && (
+              <span className="bubble-reaction">
+                {reaction.emoji} {reaction.count}
+              </span>
+            )}
           </span>
         )}
 
@@ -192,6 +209,27 @@ export default function MessageBubble({
               <path d="m3.5 6 4.5 4 4.5-4" />
             </svg>
           </button>
+          {persisted && menuOpen && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onReply?.(message);
+                  setMenuOpen(false);
+                }}
+              >
+                <span>Reply</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={react}
+              >
+                <span>React</span>
+              </button>
+            </>
+          )}
           {menuOpen && (
             <div className="message-menu" role="menu">
               <div className="message-menu-heading">Message options</div>

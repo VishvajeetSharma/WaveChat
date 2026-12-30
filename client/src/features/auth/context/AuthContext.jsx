@@ -121,9 +121,27 @@ export function AuthProvider({ children }) {
     await Promise.all([pushCleanup, serverLogout]);
   }, []);
 
+  const changePassword = useCallback(async (currentPassword, newPassword) => {
+    try {
+      await authApi.changePassword(currentPassword, newPassword);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: extractApiError(err, "Could not change password") };
+    }
+  }, []);
+
+  const logoutAll = useCallback(async () => {
+    await authApi.logoutAll();
+    localStorage.removeItem(USER_STORAGE_KEY);
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    disconnectSocket();
+    setUser(null);
+    setToken(null);
+  }, []);
+
   const value = useMemo(
-    () => ({ user, token, ready, login, signup, logout }),
-    [user, token, ready, login, signup, logout]
+    () => ({ user, token, ready, login, signup, logout, changePassword, logoutAll }),
+    [user, token, ready, login, signup, logout, changePassword, logoutAll]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

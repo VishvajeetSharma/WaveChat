@@ -39,11 +39,13 @@ test("expired messages cannot be edited or deleted for everyone", async () => {
         body: "hello",
         clientId: "client-1",
       });
+
       assert.equal(received.clientId, "client-1");
     } finally {
       messagesRepository.createWithNotification = originalCreateWithNotification;
     }
   });
+
   messagesRepository.updateMessage = async () => {
     assert.fail("expired edit must be rejected before persistence");
   };
@@ -64,5 +66,26 @@ test("expired messages cannot be edited or deleted for everyone", async () => {
     messagesRepository.findOwnedMessage = originalFindOwnedMessage;
     messagesRepository.updateMessage = originalUpdateMessage;
     messagesRepository.deleteForEveryone = originalDeleteForEveryone;
+  }
+});
+
+test("send passes reply id to repository", async () => {
+  const originalCreateWithNotification = messagesRepository.createWithNotification;
+  let received;
+  messagesRepository.createWithNotification = async (values) => {
+    received = values;
+    return { id: 1 };
+  };
+  try {
+    await messagesService.sendMessage({
+      senderId: 1,
+      senderUsername: "alice",
+      receiverId: 2,
+      body: "reply",
+      replyToId: 99,
+    });
+    assert.equal(received.replyToId, 99);
+  } finally {
+    messagesRepository.createWithNotification = originalCreateWithNotification;
   }
 });

@@ -473,7 +473,12 @@ export function useChatSocket(currentUserId) {
       }
         socket.emit(
           "message:send",
-          { receiverId, body: draft.body, clientId: draft.clientId },
+          {
+            receiverId,
+            body: draft.body,
+            clientId: draft.clientId,
+            replyToId: draft.replyToId,
+          },
           (res) => {
             if (res?.error || !res?.message) {
               console.error("Send failed:", res?.error);
@@ -495,7 +500,7 @@ export function useChatSocket(currentUserId) {
   );
 
   const sendMessage = useCallback(
-    (body) => {
+    (body, replyToId) => {
       if (!getSocket()?.connected || !activeId) {
         return Promise.reject(new Error("Not connected"));
       }
@@ -511,11 +516,12 @@ export function useChatSocket(currentUserId) {
         delivered_at: null,
         read_at: null,
         pending: true,
+        reply_to_id: replyToId || null,
       };
 
       upsertInConversation(activeId, draft);
       applyToContacts(activeId, draft, { countUnread: false });
-      return emitSend(draft);
+      return emitSend({ ...draft, replyToId });
     },
     [activeId, currentUserId, upsertInConversation, applyToContacts, emitSend]
   );

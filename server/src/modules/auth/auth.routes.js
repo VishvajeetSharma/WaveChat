@@ -6,6 +6,8 @@ import authController from "./auth.controller.js";
 import { signupSchema, loginSchema } from "../../validators/auth.validator.js";
 import config from "../../config/env.js";
 import requireTrustedOrigin from "./auth-origin.js";
+import authenticate from "../../middlewares/authenticate.js";
+import { changePasswordSchema } from "../../validators/auth.validator.js";
 
 const router = Router();
 
@@ -22,5 +24,12 @@ router.post("/signup", authLimiter, validate(signupSchema), asyncHandler(authCon
 router.post("/login", authLimiter, validate(loginSchema), asyncHandler(authController.login));
 router.post("/refresh", requireTrustedOrigin, asyncHandler(authController.refresh));
 router.post("/logout", requireTrustedOrigin, asyncHandler(authController.logout));
+router.patch(
+  "/password",
+  authenticate,
+  validate(changePasswordSchema),
+  asyncHandler(authController.changePassword)
+);
+router.post("/logout-all", authenticate, asyncHandler(authController.logoutAll));
 
 export default router;

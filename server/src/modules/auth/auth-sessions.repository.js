@@ -52,6 +52,14 @@ export const authSessionsRepository = {
       [jti]
     );
   },
+
+  async revokeAll(userId) {
+    await pool.query(
+      `UPDATE refresh_sessions SET revoked_at = now()
+       WHERE user_id = $1 AND revoked_at IS NULL`,
+      [userId]
+    );
+  },
 };
 
 export default authSessionsRepository;

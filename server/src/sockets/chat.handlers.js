@@ -77,17 +77,22 @@ export function registerChatHandlers(io, socket) {
       !Array.isArray(payload) &&
       Number.isInteger(payload.receiverId) &&
       typeof payload.body === "string" &&
-      (payload.clientId === undefined || typeof payload.clientId === "string");
+      (payload.clientId === undefined || typeof payload.clientId === "string") &&
+      (payload.replyToId === undefined || Number.isInteger(payload.replyToId));
     if (!validPayload) {
       if (typeof ack === "function") ack({ error: "Invalid message payload" });
       return;
     }
 
-    const { receiverId, body, clientId } = payload;
+    const { receiverId, body, clientId, replyToId } = payload;
     if (!sendRateLimiter.allow(userId)) {
       if (typeof ack === "function") {
         ack({ error: "Too many messages. Please try again later." });
       }
+      return;
+    }
+    if (await usersRepository.isBlocked({ userA: userId, userB: receiverId })) {
+      if (typeof ack === "function") ack({ error: "You cannot message this user" });
       return;
     }
     try {
@@ -97,6 +102,7 @@ export function registerChatHandlers(io, socket) {
         receiverId,
         body,
         clientId,
+        replyToId,
       });
 
       // Receiver has a live connection -> it is delivered the moment it is sent.

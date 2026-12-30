@@ -19,6 +19,14 @@ export const usersRepository = {
     return rows[0] || null;
   },
 
+  async findByIdWithPassword(id) {
+    const { rows } = await pool.query(
+      "SELECT id, password_hash FROM users WHERE id = $1",
+      [id]
+    );
+    return rows[0] || null;
+  },
+
   async create({ username, passwordHash }) {
     const { rows } = await pool.query(
       `INSERT INTO users (username, password_hash)
@@ -27,6 +35,61 @@ export const usersRepository = {
       [username, passwordHash]
     );
     return rows[0];
+  },
+
+  async search({ query, excludeId, limit }) {
+    const { rows } = await pool.query(
+      `SELECT id, username, last_seen_at
+         FROM users
+        WHERE id != $1
+          AND username ILIKE '%' || $2 || '%'
+        ORDER BY username ASC
+        LIMIT $3`,
+      [excludeId, query, limit]
+    );
+    return rows;
+  },
+
+  async block({ blockerId, blockedId }) {
+    await pool.query(
+      `INSERT INTO user_blocks (blocker_id, blocked_id)
+       VALUES ($1, $2)
+       ON CONFLICT DO NOTHING`,
+      [blockerId, blockedId]
+    );
+  },
+
+  async unblock({ blockerId, blockedId }) {
+    await pool.query(
+      "DELETE FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2",
+      [blockerId, blockedId]
+    );
+  },
+
+  async report({ reporterId, reportedId, reason }) {
+    await pool.query(
+      `INSERT INTO user_reports (reporter_id, reported_id, reason)
+       VALUES ($1, $2, $3)`,
+      [reporterId, reportedId, reason]
+    );
+  },
+
+  async isBlocked({ userA, userB }) {
+    const { rows } = await pool.query(
+      `SELECT 1 FROM user_blocks
+        WHERE (blocker_id = $1 AND blocked_id = $2)
+           OR (blocker_id = $2 AND blocked_id = $1)
+        LIMIT 1`,
+      [userA, userB]
+    );
+    return rows.length > 0;
+  },
+
+  async updatePassword({ userId, passwordHash }) {
+    await pool.query(
+      "UPDATE users SET password_hash = $2 WHERE id = $1",
+      [userId, passwordHash]
+    );
   },
 
   async touchLastSeen(id) {

@@ -16,6 +16,12 @@ export const authApi = {
   logout() {
     return logoutSession();
   },
+  changePassword(currentPassword, newPassword) {
+    return apiClient.patch("/auth/password", { currentPassword, newPassword });
+  },
+  logoutAll() {
+    return apiClient.post("/auth/logout-all");
+  },
 };
 
 export default authApi;

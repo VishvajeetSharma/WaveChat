@@ -3,7 +3,7 @@ import logger from "../../utils/logger.js";
 import { AppError } from "../../errors/AppError.js";
 
 const MESSAGE_COLUMNS =
-  "id, sender_id, receiver_id, body, delivered_at, read_at, created_at, edited_at, deleted_for_everyone_at";
+  "id, sender_id, receiver_id, body, delivered_at, read_at, created_at, edited_at, deleted_for_everyone_at, reply_to_id";
 
 export function notificationBodyForPreference(messagePreviewsEnabled, body) {
   return messagePreviewsEnabled ? body.slice(0, 240) : "You have received a new message.";
@@ -98,6 +98,55 @@ export const messagesRepository = {
       [senderId, receiverId, body]
     );
     return rows[0];
+  },
+
+  async search({ currentUserId, conversationId, query, limit }) {
+    const params = [currentUserId, query, limit];
+    let conversation = "";
+    if (conversationId) {
+      params.push(conversationId);
+      conversation =
+        "AND ((sender_id = $1 AND receiver_id = $4) OR (sender_id = $4 AND receiver_id = $1))";
+    }
+    const { rows } = await pool.query(
+      `SELECT ${MESSAGE_COLUMNS}
+         FROM messages
+        WHERE (sender_id = $1 OR receiver_id = $1)
+          AND to_tsvector('simple', body) @@ plainto_tsquery('simple', $2)
+          ${conversation}
+        ORDER BY created_at DESC
+        LIMIT $3`,
+      params
+    );
+    return rows;
+  },
+
+  async addReaction({ messageId, userId, emoji }) {
+    await pool.query(
+      `INSERT INTO message_reactions (message_id, user_id, emoji)
+       VALUES ($1, $2, $3)
+       ON CONFLICT DO NOTHING`,
+      [messageId, userId, emoji]
+    );
+  },
+
+  async removeReaction({ messageId, userId, emoji }) {
+    await pool.query(
+      "DELETE FROM message_reactions WHERE message_id = $1 AND user_id = $2 AND emoji = $3",
+      [messageId, userId, emoji]
+    );
+  },
+
+  async getReactions(messageId) {
+    const { rows } = await pool.query(
+      `SELECT emoji, count(*)::int AS count
+         FROM message_reactions
+        WHERE message_id = $1
+        GROUP BY emoji
+        ORDER BY emoji`,
+      [messageId]
+    );
+    return rows;
   },
 
   async updateMessage({ messageId, senderId, body }) {
@@ -267,6 +316,7 @@ export const messagesRepository = {
     receiverId,
     body,
     clientId,
+    replyToId,
   }) {
     const client = await pool.connect();
     try {
@@ -284,12 +334,12 @@ export const messagesRepository = {
       }
 
       const messageResult = await client.query(
-        `INSERT INTO messages (sender_id, receiver_id, body, client_id)
-         VALUES ($1, $2, $3, $4)
+        `INSERT INTO messages (sender_id, receiver_id, body, client_id, reply_to_id)
+         VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (sender_id, client_id) WHERE client_id IS NOT NULL
          DO NOTHING
          RETURNING ${MESSAGE_COLUMNS}`,
-        [senderId, receiverId, body, clientId]
+        [senderId, receiverId, body, clientId, replyToId || null]
       );
       let message = messageResult.rows[0] || null;
       if (!message && clientId) {

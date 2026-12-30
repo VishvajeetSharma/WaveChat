@@ -25,3 +25,10 @@ export const loginSchema = {
     password: z.string().min(1, "Password is required"),
   }),
 };
+
+export const changePasswordSchema = {
+  body: z.object({
+    currentPassword: z.string().min(1),
+    newPassword: passwordSchema,
+  }),
+};
